@@ -1,0 +1,1074 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="aurora">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KZ-Luncher</title>
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Custom Frameless Titlebar -->
+  <header class="titlebar">
+    <div class="titlebar-left pywebview-drag-region">
+      <div class="titlebar-brand">
+        <svg class="brand-moon" viewBox="0 0 24 24" fill="none">
+          <rect x="4" y="3.5" width="3.8" height="17" rx="1.6" fill="url(#kzGrad)"/>
+          <path d="M9.6 12.2L16.8 4.2C17.5 3.4 18.8 3.4 19.5 4.2C20.1 4.9 20.1 6.1 19.4 6.8L13.6 12.8L19.7 17.7C20.4 18.3 20.5 19.5 19.8 20.2C19.1 20.9 18 20.9 17.2 20.3L9.6 14.1V12.2Z" fill="url(#kzGrad)"/>
+          <defs>
+            <linearGradient id="kzGrad" x1="4" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+              <stop class="grad-start" stop-color="#22c55e" />
+              <stop class="grad-end" offset="1" stop-color="#22c55e" />
+            </linearGradient>
+          </defs>
+        </svg>
+        <span class="brand-name">KZ-LUNCHER</span>
+        <span class="brand-tag">v2.0</span>
+      </div>
+
+      <div class="status-pill" id="global-status-pill">
+        <span class="status-dot" id="global-status-dot"></span>
+        <span id="global-status-text">Prêt</span>
+      </div>
+    </div>
+
+    <div class="titlebar-center pywebview-drag-region">
+      <button class="cmd-trigger" id="btn-open-cmd" title="Palette de commandes (Ctrl+K)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+        </svg>
+        <span data-i18n="cmd_placeholder">Recherche rapide, instances, actions...</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+    </div>
+
+    <div class="titlebar-controls">
+      <button class="lang-btn" id="btn-fluid-mode" title="Mode Fluide : désactive toutes les animations du launcher (idéal en stream)">Fluide</button>
+      <button class="lang-btn" id="btn-toggle-lang" title="Changer de langue / Switch language">FR</button>
+      <button class="win-btn" id="btn-minimize" title="Réduire">
+        <svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <button class="win-btn" id="btn-maximize" title="Agrandir / Restaurer">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+      </button>
+      <button class="win-btn win-close" id="btn-close" title="Fermer">
+        <svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <nav class="nav-list">
+        <div class="nav-section-label" data-i18n="sec_library">Bibliothèque</div>
+        <button class="nav-item active" data-tab="home">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="6 3 20 12 6 21 6 3"/>
+          </svg>
+          <span data-i18n="nav_home">Accueil</span>
+        </button>
+        <button class="nav-item" data-tab="instances">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+          <span data-i18n="nav_instances">Instances</span>
+          <span class="nav-count" id="nav-instances-count">1</span>
+        </button>
+        <button class="nav-item" data-tab="mods">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>
+          </svg>
+          <span data-i18n="nav_mods">Modrinth</span>
+        </button>
+        <button class="nav-item" data-tab="skins">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+          </svg>
+          <span data-i18n="nav_skins">Skins 3D</span>
+        </button>
+
+        <div class="nav-section-label" style="margin-top:10px;" data-i18n="sec_system">Système &amp; Outils</div>
+        <button class="nav-item" data-tab="screenshots">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10.5" r="1.5"/><path d="m21 15-5-5L5 19"/>
+          </svg>
+          <span data-i18n="nav_screenshots">Captures</span>
+        </button>
+        <button class="nav-item" data-tab="console">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
+          </svg>
+          <span data-i18n="nav_console">Console</span>
+          <span class="nav-alert hidden" id="nav-crash-dot">!</span>
+        </button>
+        <button class="nav-item" data-tab="storage">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/>
+          </svg>
+          <span data-i18n="nav_storage">Stockage</span>
+        </button>
+        <button class="nav-item" data-tab="settings">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+          </svg>
+          <span data-i18n="nav_settings">Paramètres</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="discord-btn" id="btn-join-discord" title="Rejoindre le serveur Discord K4ZOKU">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028ZM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418Zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418Z"/>
+          </svg>
+          <span>Discord K4ZOKU</span>
+          <span class="discord-ext">&#x2197;</span>
+        </button>
+
+        <div class="theme-dots" title="Couleur d'accent">
+          <button class="theme-dot" data-quick-theme="aurora" style="background:#22c55e" title="KZ Carbon"></button>
+          <button class="theme-dot" data-quick-theme="crimson" style="background:#e11d48" title="Crimson"></button>
+          <button class="theme-dot" data-quick-theme="emerald" style="background:#3b82f6" title="Cobalt"></button>
+          <button class="theme-dot" data-quick-theme="nebula" style="background:#f59e0b" title="Amber"></button>
+          <button class="theme-dot" data-quick-theme="frost" style="background:#e4e4e7" title="Monochrome"></button>
+          <button class="theme-dot hidden" id="dot-theme-cozy" data-quick-theme="cozy" style="background:#f472b6" title="Cozy Pastel"></button>
+        </div>
+
+        <button class="account-pill" id="btn-open-accounts">
+          <img id="sidebar-avatar" class="avatar" src="" alt="Skin" />
+          <div class="account-info">
+            <div class="account-name" id="sidebar-username">Steve</div>
+            <div class="account-type" id="sidebar-acctype">Profil Local</div>
+          </div>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Normal Mode Animated Background (auto-disabled in Fluide / In-Game mode) -->
+    <div class="kz-bg-fx" aria-hidden="true">
+      <div class="kz-bg-grid"></div>
+      <div class="kz-bg-glow kz-bg-glow-1"></div>
+      <div class="kz-bg-glow kz-bg-glow-2"></div>
+      <div class="kz-bg-sweep"></div>
+      <div class="kz-bg-particles">
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+        <span class="kz-voxel"></span>
+      </div>
+    </div>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- TAB: HOME -->
+      <section class="tab-panel active" id="tab-home">
+        <div class="hero-card">
+          <div class="hero-grid">
+            <div class="hero-left">
+              <div class="hero-identity">
+                <div class="instance-logo instance-logo-lg" id="hero-instance-logo"></div>
+                <div>
+                  <div class="hero-badges">
+                    <span class="hero-badge" id="hero-loader-badge">VANILLA 1.21.4</span>
+                    <span class="hero-chip" id="hero-playtime-chip">0m jouées</span>
+                  </div>
+                  <h1 class="hero-title" id="hero-instance-name">Survie Vanilla</h1>
+                </div>
+              </div>
+
+              <div class="launch-bar">
+                <div class="instance-selector-wrap">
+                  <label class="micro-label" data-i18n="label_active_instance">INSTANCE ACTIVE</label>
+                  <select id="home-instance-select" class="glass-select"></select>
+                </div>
+
+                <button id="btn-play" class="play-btn">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                    <polygon points="5 3 20 12 5 21 5 3"/>
+                  </svg>
+                  <span id="play-btn-text">JOUER</span>
+                </button>
+
+                <button id="btn-stop-game" class="stop-btn hidden" title="Arrêter Minecraft">ARRÊTER</button>
+              </div>
+
+              <div class="hero-quick-actions">
+                <button class="ghost-btn" id="btn-hero-fps-boost" data-i18n="btn_optimize_fps">Optimiser FPS</button>
+                <button class="ghost-btn" id="btn-hero-options" data-i18n="btn_quick_options">Options jeu</button>
+                <button class="ghost-btn" id="btn-hero-manage" data-i18n="btn_manage_mods">Mods &amp; Mondes</button>
+              </div>
+
+              <div class="progress-wrap hidden" id="launch-progress-wrap">
+                <div class="progress-header">
+                  <span id="progress-message">Préparation...</span>
+                  <span id="progress-percent">0%</span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" id="progress-fill"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Interactive 3D / Head 3D / Head 2D Character Stage -->
+            <div class="hero-right">
+              <div class="skin-stage" id="skin-stage">
+                <div class="skin-3d-mount" id="home-skin-3d" title="Glisser pour tourner en 3D"></div>
+                <div class="skin-2d-mount hidden" id="home-skin-2d-wrap">
+                  <canvas class="skin-2d-canvas" id="home-skin-2d"></canvas>
+                </div>
+              </div>
+              <div class="skin-controls">
+                <button class="skin-pose-btn active" id="btn-home-mode-3d">3D</button>
+                <button class="skin-pose-btn" id="btn-home-mode-head3d">Tête 3D</button>
+                <button class="skin-pose-btn" id="btn-home-mode-2d">2D</button>
+                <button class="skin-pose-btn" id="btn-home-open-skins">Skins</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compact Telemetry Strip -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-label" data-i18n="stat_ram">MÉMOIRE JVM</div>
+            <div class="stat-value" id="stat-ram">4.0 GB</div>
+            <div class="stat-sub" id="stat-sys-ram">PC détecté</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label" data-i18n="stat_mods">CONTENU</div>
+            <div class="stat-value" id="stat-mods">0</div>
+            <div class="stat-sub" id="stat-packs">0 packs · 0 shaders</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label" data-i18n="stat_display">AFFICHAGE</div>
+            <div class="stat-value" id="stat-res">1280 × 720</div>
+            <div class="stat-sub" id="stat-screen-mode">Mode fenêtré</div>
+          </div>
+          <div class="stat-card clickable" id="btn-open-root">
+            <div class="stat-label" data-i18n="stat_folder">DOSSIER INSTANCE</div>
+            <div class="stat-value stat-link" data-i18n="stat_open">Ouvrir &#x2197;</div>
+            <div class="stat-sub">Accès rapide fichiers</div>
+          </div>
+        </div>
+
+        <!-- Quick-Join Featured Servers -->
+        <div class="block-section">
+          <div class="block-header">
+            <div>
+              <h3 data-i18n="servers_title">Serveurs Quick-Join</h3>
+              <p class="muted" data-i18n="servers_sub">Statut en direct &amp; connexion directe en 1 clic.</p>
+            </div>
+            <div class="btn-row">
+              <button class="ghost-btn" id="btn-refresh-servers" data-i18n="btn_ping">&#x21BB; Ping</button>
+              <button class="ghost-btn" id="btn-open-add-server" data-i18n="btn_add_server">+ Serveur</button>
+            </div>
+          </div>
+          <div class="servers-grid" id="servers-grid">
+            <div class="muted">Ping des serveurs en cours...</div>
+          </div>
+        </div>
+
+        <!-- CurseForge-style Featured Carousel (Minecraft Java & Popular Mods) -->
+        <div class="block-section">
+          <div class="block-header">
+            <div>
+              <h3 data-i18n="news_title">À la une</h3>
+              <p class="muted" data-i18n="news_sub">Mises à jour officielles Minecraft Java et mods populaires Modrinth.</p>
+            </div>
+            <div class="filter-pills" id="news-source-tabs">
+              <button class="pill-btn active" data-news-tab="java">Minecraft Java</button>
+              <button class="pill-btn" data-news-tab="curseforge">CurseForge</button>
+              <button class="pill-btn" data-news-tab="mods">Mods Populaires</button>
+              <button class="pill-btn" data-news-tab="videos">Vidéos</button>
+            </div>
+          </div>
+          <div class="news-carousel" id="news-grid">
+            <div class="muted" style="padding:24px;">Chargement des actualités...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: INSTANCES -->
+      <section class="tab-panel" id="tab-instances">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="instances_title">Mes Instances</h2>
+            <p class="muted" data-i18n="instances_sub">Profils isolés avec logos personnalisables, Vanilla, Fabric, Quilt ou Modpacks.</p>
+          </div>
+          <div class="btn-row">
+            <button class="ghost-btn" id="btn-import-mrpack" data-i18n="btn_import_mrpack">Importer .mrpack</button>
+            <button class="primary-btn" id="btn-new-instance" data-i18n="btn_new_instance">+ Nouvelle Instance</button>
+          </div>
+        </div>
+        <div class="instances-grid" id="instances-grid"></div>
+      </section>
+
+      <!-- TAB: MODRINTH DISCOVER -->
+      <section class="tab-panel" id="tab-mods">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="modrinth_title">Découvrir sur Modrinth</h2>
+            <p class="muted">
+              <span data-i18n="modrinth_sub">Installation en 1 clic avec dépendances automatiques dans</span> <strong id="modrinth-target-name">ton instance</strong>.
+            </p>
+          </div>
+          <div class="filter-pills">
+            <button class="pill-btn active" data-ptype="mod">Mods</button>
+            <button class="pill-btn" data-ptype="modpack">Modpacks</button>
+            <button class="pill-btn" data-ptype="resourcepack">Resource Packs</button>
+            <button class="pill-btn" data-ptype="shader">Shaders</button>
+          </div>
+        </div>
+
+        <div class="search-bar-row" style="flex-wrap:wrap;">
+          <input type="text" id="modrinth-query" class="glass-input" style="flex:2;min-width:210px;" placeholder="Rechercher Sodium, Create, JEI, Fabulously Optimized, Shaders..." />
+          <select id="modrinth-version" class="glass-select" style="width:145px;">
+            <option value="__instance__">Version instance</option>
+            <option value="">Toutes versions</option>
+            <option value="1.21.4">1.21.4</option>
+            <option value="1.21.1">1.21.1</option>
+            <option value="1.20.4">1.20.4</option>
+            <option value="1.20.1">1.20.1</option>
+            <option value="1.19.4">1.19.4</option>
+            <option value="1.19.2">1.19.2</option>
+            <option value="1.18.2">1.18.2</option>
+            <option value="1.16.5">1.16.5</option>
+            <option value="1.12.2">1.12.2</option>
+            <option value="1.8.9">1.8.9</option>
+          </select>
+          <select id="modrinth-loader" class="glass-select" style="width:135px;">
+            <option value="__instance__">Loader instance</option>
+            <option value="">Tous loaders</option>
+            <option value="fabric">Fabric</option>
+            <option value="quilt">Quilt</option>
+            <option value="forge">Forge</option>
+            <option value="neoforge">NeoForge</option>
+          </select>
+          <select id="modrinth-category" class="glass-select" style="width:150px;">
+            <option value="">Toutes catégories</option>
+            <option value="optimization">Optimisation</option>
+            <option value="adventure">Aventure</option>
+            <option value="technology">Technologie</option>
+            <option value="magic">Magie</option>
+            <option value="decoration">Décoration</option>
+            <option value="utility">Utilitaires</option>
+            <option value="worldgen">Génération</option>
+          </select>
+          <select id="modrinth-sort" class="glass-select" style="width:150px;">
+            <option value="downloads">Populaires</option>
+            <option value="updated">Mis à jour</option>
+            <option value="newest">Nouveautés</option>
+            <option value="relevance">Pertinence</option>
+          </select>
+          <button class="primary-btn" id="btn-search-modrinth" data-i18n="btn_search">Rechercher</button>
+        </div>
+
+        <div class="mods-grid" id="modrinth-results"></div>
+      </section>
+
+      <!-- TAB: SKINS 3D WARDROBE -->
+      <section class="tab-panel" id="tab-skins">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="skins_title">Bibliothèque de Skins 3D</h2>
+            <p class="muted" id="skins-auth-hint" data-i18n="skins_sub">Fais tourner ton skin en 3D, importe des fichiers .png ou applique-le via Mojang.</p>
+          </div>
+          <div class="btn-row">
+            <select id="skin-import-variant" class="glass-select" style="width:135px;height:34px;">
+              <option value="classic">Classic (Steve)</option>
+              <option value="slim">Slim (Alex)</option>
+            </select>
+            <button class="primary-btn" id="btn-import-skin-file" data-i18n="btn_import_skin_png">+ Importer PNG</button>
+          </div>
+        </div>
+
+        <div class="skins-layout">
+          <!-- Left: NovaSkin-style Live Interactive 3D Studio -->
+          <div class="skin-viewer-panel">
+            <div class="skin-viewer-header">
+              <strong id="wardrobe-preview-name">Aperçu 3D</strong>
+              <span class="loader-badge" id="wardrobe-preview-variant">Classic</span>
+            </div>
+            <div class="skin-3d-big bg-grid" id="wardrobe-skin-3d"></div>
+
+            <div class="novaskin-toolbar">
+              <div class="novaskin-row" id="w3d-poses">
+                <button class="ghost-btn" data-wpose="idle">Debout</button>
+                <button class="ghost-btn active" data-wpose="walk">Marche</button>
+                <button class="ghost-btn" data-wpose="run">Course</button>
+                <button class="ghost-btn" data-wpose="wave">Saluer</button>
+              </div>
+              <div class="novaskin-row" id="w3d-cams">
+                <button class="ghost-btn" data-wcam="front">Face</button>
+                <button class="ghost-btn" data-wcam="back">Dos</button>
+                <button class="ghost-btn" data-wcam="side">Profil</button>
+                <button class="ghost-btn active" data-wcam="iso">3/4</button>
+              </div>
+              <div class="novaskin-row">
+                <button class="ghost-btn active" id="btn-w3d-spin">Rotation</button>
+                <button class="ghost-btn active" id="btn-w3d-overlay">2e couche</button>
+                <button class="ghost-btn" id="btn-w3d-bg">Fond : Grille</button>
+              </div>
+              <div class="form-group" style="gap:3px;">
+                <label class="micro-label">ZOOM (OU MOLETTE)</label>
+                <input type="range" id="w3d-zoom" min="0.7" max="1.5" step="0.05" value="1.0" />
+              </div>
+            </div>
+
+            <button class="primary-btn" id="btn-w3d-apply" style="width:100%;" disabled>Équiper ce skin</button>
+          </div>
+
+          <!-- Right: Import + Search + Wardrobe Grid -->
+          <div class="skins-right">
+            <div class="search-bar-row">
+              <input type="text" id="skin-username-input" class="glass-input" placeholder="Importer le skin d'un pseudo Minecraft (ex: Notch, Technoblade)..." maxlength="16" />
+              <button class="ghost-btn" id="btn-import-skin-user" data-i18n="btn_download_skin">Télécharger</button>
+              <input type="text" id="skins-search" class="glass-input" style="max-width:200px;" placeholder="Chercher dans mes skins..." />
+            </div>
+            <div class="skins-grid" id="skins-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: SCREENSHOTS -->
+      <section class="tab-panel" id="tab-screenshots">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="screenshots_title">Galerie de Captures</h2>
+            <p class="muted" data-i18n="screenshots_sub">Filtre, renomme, supprime ou copie tes captures F2 en 1 clic pour Discord.</p>
+          </div>
+          <div class="btn-row">
+            <select id="ss-filter-instance" class="glass-select" style="width:180px;height:32px;">
+              <option value="">Toutes les instances</option>
+            </select>
+            <input type="text" id="ss-search" class="glass-input input-compact" placeholder="Filtrer par nom..." />
+            <button class="ghost-btn" id="btn-refresh-screenshots">&#x21BB; Actualiser</button>
+          </div>
+        </div>
+        <div class="screenshots-grid" id="screenshots-grid"></div>
+      </section>
+
+      <!-- TAB: CONSOLE -->
+      <section class="tab-panel" id="tab-console">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="console_title">Console &amp; Diagnostic</h2>
+            <p class="muted" data-i18n="console_sub">Logs en temps réel avec coloration et détecteur de crashs.</p>
+          </div>
+          <div class="btn-row">
+            <input type="text" id="console-filter" class="glass-input input-compact" placeholder="Filtrer les logs..." />
+            <button class="ghost-btn" id="btn-copy-logs">Copier</button>
+            <button class="ghost-btn" id="btn-clear-logs">Effacer</button>
+          </div>
+        </div>
+
+        <div class="crash-banner hidden" id="crash-banner">
+          <div>
+            <strong id="crash-title">Crash détecté</strong>
+            <p id="crash-suggestion"></p>
+          </div>
+          <button class="ghost-btn" id="btn-dismiss-crash">Fermer</button>
+        </div>
+
+        <div class="console-box" id="console-output">
+          <div class="log-line log-aurora">[KZ-Luncher] Moteur prêt. Lance une instance pour inspecter les logs en direct.</div>
+        </div>
+      </section>
+
+      <!-- TAB: STORAGE & STATS -->
+      <section class="tab-panel" id="tab-storage">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="storage_title">Stockage &amp; Statistiques</h2>
+            <p class="muted" data-i18n="storage_sub">Statistiques de jeu globales, espace disque détaillé et nettoyage du cache.</p>
+          </div>
+          <div class="btn-row">
+            <button class="ghost-btn" id="btn-refresh-storage">&#x21BB; Actualiser</button>
+            <button class="primary-btn" id="btn-clear-cache">Vider le cache</button>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-label">TEMPS DE JEU TOTAL</div>
+            <div class="stat-value" id="st-total-playtime">0m</div>
+            <div class="stat-sub" id="st-instances-count">0 instance(s)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">MODS &amp; MONDES</div>
+            <div class="stat-value" id="st-mods-total">0 mods</div>
+            <div class="stat-sub" id="st-worlds-total">0 monde(s) · 0 backup(s)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">CAPTURES &amp; FICHIERS</div>
+            <div class="stat-value" id="st-screenshots-total">0</div>
+            <div class="stat-sub" id="st-files-total">0 fichiers indexés</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">ESPACE TOTAL</div>
+            <div class="stat-value" id="storage-total">0 MB</div>
+            <div class="stat-sub" id="st-java-count">0 Java détecté(s)</div>
+          </div>
+        </div>
+
+        <div class="storage-layout">
+          <div class="glass-panel">
+            <h3>Répartition disque</h3>
+            <div id="storage-bars" class="storage-bars"></div>
+            <hr class="divider" />
+            <h3>Top Instances (Temps de jeu)</h3>
+            <div id="storage-top-instances" class="storage-bars"></div>
+          </div>
+
+          <div class="glass-panel">
+            <h3>Accès rapide dossiers</h3>
+            <div class="muted" id="storage-root-path">.kz-luncher</div>
+            <div class="quick-folder-list">
+              <button class="folder-row-btn" data-open-sub=""><span>Dossier principal (.kz-luncher)</span><span>&#x2197;</span></button>
+              <button class="folder-row-btn" data-open-sub="instances"><span>Instances &amp; Mondes</span><span>&#x2197;</span></button>
+              <button class="folder-row-btn" data-open-sub="skins"><span>Bibliothèque de Skins</span><span>&#x2197;</span></button>
+              <button class="folder-row-btn" data-open-sub="runtimes"><span>Runtimes Java (Temurin)</span><span>&#x2197;</span></button>
+              <button class="folder-row-btn" data-open-sub="cache"><span>Cache temporaire</span><span>&#x2197;</span></button>
+            </div>
+            <hr class="divider" />
+            <h3>Configuration matérielle</h3>
+            <div class="muted" id="storage-sys-specs">Détection en cours...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: SETTINGS (CLEAN SUB-NAVIGATION) -->
+      <section class="tab-panel" id="tab-settings">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="settings_title">Paramètres</h2>
+            <p class="muted" data-i18n="settings_sub">Apparence, performances, Java, comptes et mises à jour.</p>
+          </div>
+          <button class="primary-btn" id="btn-save-settings" data-i18n="btn_save">Enregistrer</button>
+        </div>
+
+        <div class="settings-shell">
+          <aside class="settings-nav" id="settings-subnav">
+            <button class="snav-item active" data-spane="general" data-i18n="stab_general">Général &amp; Thème</button>
+            <button class="snav-item" data-spane="perf" data-i18n="stab_perf">Performance &amp; Écran</button>
+            <button class="snav-item" data-spane="java" data-i18n="stab_java">Java (Temurin)</button>
+            <button class="snav-item" data-spane="integrations" data-i18n="stab_integrations">Comptes &amp; Discord</button>
+          </aside>
+
+          <div class="settings-body">
+            <!-- SUB-PANE: GENERAL -->
+            <div class="settings-pane glass-panel" id="spane-general">
+              <h3>Couleur d'accent</h3>
+              <div class="theme-cards" id="theme-cards">
+                <button class="theme-card" data-theme-choice="aurora"><span class="swatch" style="background:#22c55e"></span>KZ Carbon</button>
+                <button class="theme-card" data-theme-choice="crimson"><span class="swatch" style="background:#e11d48"></span>Crimson</button>
+                <button class="theme-card" data-theme-choice="emerald"><span class="swatch" style="background:#3b82f6"></span>Cobalt</button>
+                <button class="theme-card" data-theme-choice="nebula"><span class="swatch" style="background:#f59e0b"></span>Amber</button>
+                <button class="theme-card" data-theme-choice="frost"><span class="swatch" style="background:#e4e4e7"></span>Monochrome</button>
+                <button class="theme-card hidden" id="card-theme-cozy" data-theme-choice="cozy"><span class="swatch" style="background:#f472b6"></span>Cozy Pastel</button>
+              </div>
+
+              <div class="form-group">
+                <label>Langue de l'interface</label>
+                <select id="set-lang" class="glass-select" style="max-width:240px;">
+                  <option value="fr">Français</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+
+              <hr class="divider" />
+              <h3>Fenêtre &amp; Comportement</h3>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Réduire au lancement</div>
+                  <div class="muted">Minimise KZ-Luncher automatiquement quand Minecraft démarre</div>
+                </div>
+                <input type="checkbox" id="set-minimize-launch" class="switch" />
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Fenêtre Windows native (Anti-bug Stream)</div>
+                  <div class="muted">Recommandé si tu partages directement la fenêtre du launcher sur Discord / OBS (redémarrage requis)</div>
+                </div>
+                <input type="checkbox" id="set-native-frame" class="switch" />
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Mode Fluide (0 animation UI)</div>
+                  <div class="muted">Coupe toutes les animations du launcher (accessible aussi via le bouton "Fluide" en haut à droite)</div>
+                </div>
+                <input type="checkbox" id="set-perf-mode" class="switch" />
+              </div>
+
+              <hr class="divider" />
+              <h3>Code Secret</h3>
+              <div class="search-bar-row" style="margin-bottom:0;max-width:360px;">
+                <input type="text" id="secret-code-input" class="glass-input" placeholder="Entrer un code spécial..." />
+                <button class="ghost-btn" id="btn-redeem-code">Valider</button>
+              </div>
+            </div>
+
+            <!-- SUB-PANE: PERFORMANCE & DISPLAY -->
+            <div class="settings-pane glass-panel hidden" id="spane-perf">
+              <h3>Mémoire RAM &amp; JVM</h3>
+              <div class="form-group">
+                <div style="display:flex;justify-content:space-between;">
+                  <label>RAM Allouée : <strong id="ram-label">4096 MB</strong></label>
+                  <span class="muted" id="ram-system-hint"></span>
+                </div>
+                <input type="range" id="set-ram" min="1024" max="16384" step="512" value="4096" />
+              </div>
+
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">JVM Auto-Optimisée (ZGC Java 21)</div>
+                  <div class="muted">Supprime les micro-freezes mémoire (pauses &lt; 0.5 ms sur Java 21)</div>
+                </div>
+                <input type="checkbox" id="set-auto-jvm" class="switch" />
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Priorité CPU Haute pour Minecraft</div>
+                  <div class="muted">À laisser DÉSACTIVÉ si tu fais des partages d'écran Discord / OBS</div>
+                </div>
+                <input type="checkbox" id="set-high-priority" class="switch" />
+              </div>
+
+              <div class="form-group">
+                <label>Arguments JVM personnalisés (utilisés si Auto-JVM désactivé)</label>
+                <div class="btn-row">
+                  <button class="ghost-btn" data-jvm-preset="g1gc">G1GC</button>
+                  <button class="ghost-btn" data-jvm-preset="aikar">Aikar</button>
+                  <button class="ghost-btn" data-jvm-preset="zgc">ZGC</button>
+                </div>
+                <input type="text" id="set-jvm-args" class="glass-input" />
+              </div>
+
+              <hr class="divider" />
+              <h3>Résolution par défaut</h3>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Largeur (px)</label>
+                  <input type="number" id="set-width" class="glass-input" value="1280" />
+                </div>
+                <div class="form-group">
+                  <label>Hauteur (px)</label>
+                  <input type="number" id="set-height" class="glass-input" value="720" />
+                </div>
+              </div>
+              <div class="btn-row">
+                <button class="ghost-btn" data-res="1280x720">720p</button>
+                <button class="ghost-btn" data-res="1920x1080">1080p</button>
+                <button class="ghost-btn" data-res="2560x1440">1440p</button>
+                <label class="inline-check"><input type="checkbox" id="set-fullscreen" /> Plein écran</label>
+              </div>
+            </div>
+
+            <!-- SUB-PANE: JAVA -->
+            <div class="settings-pane glass-panel hidden" id="spane-java">
+              <h3>Runtime Java (Eclipse Temurin)</h3>
+              <p class="muted">Laisse le champ vide pour que KZ-Luncher choisisse et installe automatiquement le bon Java (8, 17 ou 21) selon chaque version de Minecraft.</p>
+              <div class="form-group">
+                <label>Chemin javaw.exe personnalisé</label>
+                <div class="search-bar-row" style="margin-bottom:0;">
+                  <input type="text" id="set-java-path" class="glass-input" placeholder="Sélection automatique" />
+                  <button class="ghost-btn" id="btn-browse-java">Parcourir</button>
+                </div>
+              </div>
+              <div class="btn-row">
+                <button class="ghost-btn" id="btn-detect-java">Scanner le PC</button>
+                <button class="ghost-btn" id="btn-install-java21">Installer Java 21</button>
+                <button class="ghost-btn" id="btn-install-java17">Installer Java 17</button>
+                <button class="ghost-btn" id="btn-install-java8">Installer Java 8</button>
+              </div>
+              <div class="java-list" id="java-list"></div>
+            </div>
+
+            <!-- SUB-PANE: ACCOUNTS, DISCORD & UPDATES -->
+            <div class="settings-pane glass-panel hidden" id="spane-integrations">
+              <h3>Discord Rich Presence</h3>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Activer Discord Rich Presence</div>
+                  <div class="muted">Affiche ton instance et ton temps de jeu sur ton profil Discord</div>
+                </div>
+                <input type="checkbox" id="set-discord-rpc" class="switch" />
+              </div>
+              <div class="form-group">
+                <label>Discord Application ID (optionnel)</label>
+                <input type="text" id="set-discord-app-id" class="glass-input" placeholder="ID d'application Discord" />
+              </div>
+
+              <hr class="divider" />
+              <h3>Authentification Microsoft &amp; Mises à jour GitHub</h3>
+              <div class="form-group">
+                <label>Azure App Client ID (Connexion Microsoft officielle)</label>
+                <input type="text" id="set-azure-id" class="glass-input" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+              </div>
+              <div class="form-group">
+                <label>Dépôt GitHub (Vérification des releases)</label>
+                <div class="search-bar-row" style="margin-bottom:0;">
+                  <input type="text" id="set-github-repo" class="glass-input" placeholder="ton-pseudo/kz-luncher" />
+                  <button class="ghost-btn" id="btn-check-update">Vérifier</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: NEW INSTANCE -->
+  <div class="modal-backdrop hidden" id="modal-new-instance">
+    <div class="modal-card modal-medium">
+      <div class="modal-header">
+        <h3>Créer une instance</h3>
+        <button class="win-btn" data-close-modal="modal-new-instance">&#x2715;</button>
+      </div>
+      <div class="form-group">
+        <label>Nom de l'instance</label>
+        <input type="text" id="new-inst-name" class="glass-input" placeholder="Ex: Survie Moddée 1.21.4" />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Version Minecraft</label>
+          <select id="new-inst-version" class="glass-select"></select>
+        </div>
+        <div class="form-group">
+          <label>Modloader</label>
+          <select id="new-inst-loader" class="glass-select">
+            <option value="fabric">Fabric (Recommandé)</option>
+            <option value="vanilla">Vanilla</option>
+            <option value="quilt">Quilt</option>
+          </select>
+        </div>
+      </div>
+      <label class="inline-check">
+        <input type="checkbox" id="new-inst-snapshots" /> Inclure les Snapshots
+      </label>
+
+      <div class="form-group">
+        <label>Logo de l'instance</label>
+        <div class="icon-picker-grid" id="new-inst-icons"></div>
+      </div>
+
+      <div class="form-group">
+        <label>Couleur d'accent</label>
+        <div class="accent-picker" id="new-inst-accents">
+          <button type="button" class="accent-dot active" data-accent="#22c55e" style="background:#22c55e"></button>
+          <button type="button" class="accent-dot" data-accent="#3b82f6" style="background:#3b82f6"></button>
+          <button type="button" class="accent-dot" data-accent="#e11d48" style="background:#e11d48"></button>
+          <button type="button" class="accent-dot" data-accent="#f59e0b" style="background:#f59e0b"></button>
+          <button type="button" class="accent-dot" data-accent="#a855f7" style="background:#a855f7"></button>
+          <button type="button" class="accent-dot" data-accent="#e4e4e7" style="background:#e4e4e7"></button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="ghost-btn" data-close-modal="modal-new-instance">Annuler</button>
+        <button class="primary-btn" id="btn-create-instance">Créer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT INSTANCE & LOGO -->
+  <div class="modal-backdrop hidden" id="modal-edit-instance">
+    <div class="modal-card modal-medium">
+      <div class="modal-header">
+        <h3>Modifier l'instance &amp; Logo</h3>
+        <button class="win-btn" data-close-modal="modal-edit-instance">&#x2715;</button>
+      </div>
+      <input type="hidden" id="edit-inst-id" />
+      <div class="form-group">
+        <label>Nom</label>
+        <input type="text" id="edit-inst-name" class="glass-input" />
+      </div>
+      <div class="form-group">
+        <label>RAM dédiée en MB (0 = utiliser la RAM globale)</label>
+        <input type="number" id="edit-inst-ram" class="glass-input" min="0" max="32768" step="512" value="0" />
+      </div>
+      <div class="form-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <label>Logo de l'instance</label>
+          <button type="button" class="ghost-btn" id="btn-edit-import-logo">Importer une image...</button>
+        </div>
+        <div class="icon-picker-grid" id="edit-inst-icons"></div>
+      </div>
+      <div class="form-group">
+        <label>Couleur d'accent</label>
+        <div class="accent-picker" id="edit-inst-accents">
+          <button type="button" class="accent-dot" data-edit-accent="#22c55e" style="background:#22c55e"></button>
+          <button type="button" class="accent-dot" data-edit-accent="#3b82f6" style="background:#3b82f6"></button>
+          <button type="button" class="accent-dot" data-edit-accent="#e11d48" style="background:#e11d48"></button>
+          <button type="button" class="accent-dot" data-edit-accent="#f59e0b" style="background:#f59e0b"></button>
+          <button type="button" class="accent-dot" data-edit-accent="#a855f7" style="background:#a855f7"></button>
+          <button type="button" class="accent-dot" data-edit-accent="#e4e4e7" style="background:#e4e4e7"></button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="ghost-btn" data-close-modal="modal-edit-instance">Annuler</button>
+        <button class="primary-btn" id="btn-save-edit-instance">Sauvegarder</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD SERVER -->
+  <div class="modal-backdrop hidden" id="modal-add-server">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Ajouter un serveur</h3>
+        <button class="win-btn" data-close-modal="modal-add-server">&#x2715;</button>
+      </div>
+      <div class="form-group">
+        <label>Nom du serveur</label>
+        <input type="text" id="srv-name" class="glass-input" placeholder="Ex: Mon Serveur Survie" />
+      </div>
+      <div class="form-group">
+        <label>Adresse IP / Domaine</label>
+        <input type="text" id="srv-address" class="glass-input" placeholder="Ex: play.monserveur.fr ou ip:25565" />
+      </div>
+      <div class="modal-actions">
+        <button class="ghost-btn" data-close-modal="modal-add-server">Annuler</button>
+        <button class="primary-btn" id="btn-save-server">Ajouter &amp; Ping</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ACCOUNTS -->
+  <div class="modal-backdrop hidden" id="modal-accounts">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Comptes Minecraft</h3>
+        <button class="win-btn" data-close-modal="modal-accounts">&#x2715;</button>
+      </div>
+      <div class="accounts-list" id="accounts-list"></div>
+      <hr class="divider" />
+      <div class="form-group">
+        <label>Ajouter un profil local (Hors-ligne / Dev)</label>
+        <div class="search-bar-row" style="margin-bottom:0;">
+          <input type="text" id="offline-username" class="glass-input" placeholder="Pseudo Minecraft..." maxlength="16" />
+          <button class="primary-btn" id="btn-add-offline">Ajouter</button>
+        </div>
+      </div>
+      <div class="ms-login-box">
+        <button class="ms-btn" id="btn-ms-login">Se connecter avec Microsoft</button>
+        <div id="ms-device-status" class="ms-status hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: UNIFIED INSTANCE MANAGER (MODS / WORLDS / PACKS / QUICK OPTIONS) -->
+  <div class="modal-backdrop hidden" id="modal-instance-mods">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3 id="modal-mods-title">Gestion de l'instance</h3>
+        <button class="win-btn" data-close-modal="modal-instance-mods">&#x2715;</button>
+      </div>
+
+      <div class="filter-pills" id="inst-mgr-tabs">
+        <button class="pill-btn active" data-imtab="mods">Mods</button>
+        <button class="pill-btn" data-imtab="worlds">Mondes</button>
+        <button class="pill-btn" data-imtab="packs">Packs &amp; Shaders</button>
+        <button class="pill-btn" data-imtab="options">Options jeu</button>
+      </div>
+
+      <!-- SUB-TAB: MODS -->
+      <div class="im-pane" id="im-pane-mods">
+        <div class="btn-row" style="margin-bottom:10px;">
+          <button class="primary-btn" id="btn-im-browse-mods">+ Ajouter des mods</button>
+          <button class="ghost-btn" id="btn-update-mods">Mettre à jour (Modrinth)</button>
+          <button class="ghost-btn" id="btn-scan-mods">Scanner sécurité</button>
+        </div>
+        <div class="installed-mods-list" id="installed-mods-list"></div>
+      </div>
+
+      <!-- SUB-TAB: WORLDS -->
+      <div class="im-pane hidden" id="im-pane-worlds">
+        <div class="installed-mods-list" id="installed-worlds-list"></div>
+      </div>
+
+      <!-- SUB-TAB: PACKS & SHADERS -->
+      <div class="im-pane hidden" id="im-pane-packs">
+        <div class="form-group" style="margin-bottom:10px;">
+          <label class="micro-label">RESOURCE PACKS</label>
+          <div class="installed-mods-list" id="installed-rp-list" style="max-height:115px;"></div>
+        </div>
+        <div class="form-group">
+          <label class="micro-label">SHADERS</label>
+          <div class="installed-mods-list" id="installed-sh-list" style="max-height:115px;"></div>
+        </div>
+      </div>
+
+      <!-- SUB-TAB: QUICK OPTIONS.TXT -->
+      <div class="im-pane hidden" id="im-pane-options">
+        <div class="qopt-section-label">Affichage &amp; Performance</div>
+        <div class="form-row">
+          <div class="form-group">
+            <label><span data-i18n="opt_render">Distance d'affichage</span> : <strong id="qopt-render-val">12</strong> chunks</label>
+            <input type="range" id="qopt-render" min="2" max="32" step="1" value="12" />
+          </div>
+          <div class="form-group">
+            <label><span data-i18n="opt_sim">Distance de simulation</span> : <strong id="qopt-sim-val">8</strong> chunks</label>
+            <input type="range" id="qopt-sim" min="5" max="32" step="1" value="8" />
+          </div>
+        </div>
+        <div class="form-row" style="margin-top:10px;">
+          <div class="form-group">
+            <label>FOV : <strong id="qopt-fov-val">70°</strong></label>
+            <input type="range" id="qopt-fov" min="50" max="110" step="1" value="70" />
+          </div>
+          <div class="form-group">
+            <label data-i18n="opt_fps">FPS Max (260 = Illimité)</label>
+            <input type="number" id="qopt-fps" class="glass-input" min="30" max="260" step="10" value="144" />
+          </div>
+        </div>
+
+        <div class="qopt-section-label" style="margin-top:14px;">Contrôles &amp; Langue du jeu</div>
+        <div class="form-row">
+          <div class="form-group">
+            <label><span data-i18n="opt_sens">Sensibilité souris</span> : <strong id="qopt-sens-val">100%</strong></label>
+            <input type="range" id="qopt-sens" min="10" max="200" step="5" value="100" />
+          </div>
+          <div class="form-group">
+            <label data-i18n="opt_lang">Langue du jeu</label>
+            <select id="qopt-lang" class="glass-select">
+              <option value="fr_fr">Français (FR)</option>
+              <option value="en_us">English (US)</option>
+              <option value="es_es">Español (ES)</option>
+              <option value="de_de">Deutsch (DE)</option>
+            </select>
+          </div>
+        </div>
+        <div class="btn-row" style="margin-top:12px;justify-content:space-between;">
+          <div class="btn-row">
+            <label class="inline-check"><input type="checkbox" id="qopt-vsync" /> VSync</label>
+            <label class="inline-check"><input type="checkbox" id="qopt-autojump" /> Auto-Jump</label>
+            <label class="inline-check"><input type="checkbox" id="qopt-rawmouse" checked /> Raw Input</label>
+          </div>
+          <button class="primary-btn" id="btn-save-qopts" data-i18n="btn_save_options">Sauvegarder options.txt</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: KZ TURBO FPS OPTIMIZER (CLEAN VERTICAL LAYOUT) -->
+  <div class="modal-backdrop hidden" id="modal-turbo">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3>Optimisation FPS — KZ Turbo</h3>
+          <div class="muted" id="turbo-instance-hint">Choisis un profil calibré pour ton PC (tes touches et mondes sont préservés).</div>
+        </div>
+        <button class="win-btn" data-close-modal="modal-turbo">&#x2715;</button>
+      </div>
+      <input type="hidden" id="turbo-instance-id" />
+
+      <div class="turbo-list" id="turbo-profiles">
+        <button type="button" class="turbo-row" data-turbo-profile="esports">
+          <div class="turbo-radio"></div>
+          <div class="turbo-row-body">
+            <div class="turbo-row-top">
+              <span class="turbo-title">Compétitif / Max FPS</span>
+              <span class="loader-badge">8 Chunks · Max FPS</span>
+            </div>
+            <div class="muted">Graphismes Fast, particules minimales, zéro VSync, Raw Mouse Input et compteur FPS.</div>
+          </div>
+        </button>
+
+        <button type="button" class="turbo-row active" data-turbo-profile="balanced">
+          <div class="turbo-radio"></div>
+          <div class="turbo-row-body">
+            <div class="turbo-row-top">
+              <span class="turbo-title">Fluide &amp; Beau (Recommandé)</span>
+              <span class="hero-badge">12 Chunks · 144 FPS · Stream OK</span>
+            </div>
+            <div class="muted">Rendu propre, Sodium multi-cœurs sans saccades et marge GPU gardée pour Discord / OBS.</div>
+          </div>
+        </button>
+
+        <button type="button" class="turbo-row" data-turbo-profile="ultra">
+          <div class="turbo-radio"></div>
+          <div class="turbo-row-body">
+            <div class="turbo-row-top">
+              <span class="turbo-title">Cinématique Fluide</span>
+              <span class="loader-badge">16 Chunks · Haute Qualité</span>
+            </div>
+            <div class="muted">Grande distance de vue avec moteur Sodium &amp; Iris Shaders prêt pour les gros PC.</div>
+          </div>
+        </button>
+      </div>
+
+      <div class="turbo-summary-box">
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-title">Installer la suite de 12 mods FPS</div>
+            <div class="muted">Sodium, Lithium, FerriteCore, ImmediatelyFast, Entity Culling, ModernFix, BadOptimizations, Sodium Extra...</div>
+          </div>
+          <input type="checkbox" id="turbo-install-mods" class="switch" checked />
+        </div>
+        <div class="turbo-note" id="turbo-vanilla-note"></div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="ghost-btn" data-close-modal="modal-turbo">Annuler</button>
+        <button class="primary-btn" id="btn-run-turbo">Appliquer l'optimisation</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: NEWS READER -->
+  <div class="modal-backdrop hidden" id="modal-news">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3 id="modal-news-title">Patch Notes</h3>
+        <button class="win-btn" data-close-modal="modal-news">&#x2715;</button>
+      </div>
+      <div class="news-modal-body" id="modal-news-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: LIGHTBOX SCREENSHOT -->
+  <div class="modal-backdrop hidden" id="modal-lightbox">
+    <div class="lightbox-card">
+      <img id="lightbox-img" src="" alt="Capture" />
+      <div class="lightbox-bar">
+        <span id="lightbox-caption"></span>
+        <div class="btn-row">
+          <button class="ghost-btn" id="btn-lightbox-prev" title="Capture précédente">&#x2190;</button>
+          <button class="ghost-btn" id="btn-lightbox-next" title="Capture suivante">&#x2192;</button>
+          <button class="primary-btn" id="btn-lightbox-copy">Copier l'image</button>
+          <button class="ghost-btn" id="btn-lightbox-rename">Renommer</button>
+          <button class="ghost-btn" id="btn-lightbox-folder">Dossier</button>
+          <button class="danger-btn" id="btn-lightbox-delete">Suppr.</button>
+          <button class="ghost-btn" data-close-modal="modal-lightbox">Fermer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: COMMAND PALETTE (Ctrl+K) -->
+  <div class="modal-backdrop hidden" id="modal-cmd">
+    <div class="cmd-palette">
+      <input type="text" id="cmd-input" class="cmd-input" placeholder="Taper une commande, une instance ou un thème..." autocomplete="off" />
+      <div class="cmd-list" id="cmd-list"></div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="skin3d.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
