@@ -1873,7 +1873,7 @@ async function refreshInstanceWorlds(instanceId) {
           </div>
         </div>
         <div class="btn-row">
-          <button class="ghost-btn" onclick="openWorldCheats('${jsArg(instanceId)}', '${jsArg(w.folder)}')">Cheats Solo</button>
+          <button class="ghost-btn" onclick="openWorldCheats('${jsArg(instanceId)}', '${jsArg(w.folder)}')">Commandes</button>
           <button class="primary-btn" style="height:28px;padding:0 10px;" onclick="backupWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')">Backup .zip</button>
           <button class="ghost-btn" onclick="openWorldFolder('${jsArg(w.path)}')">Dossier</button>
           <button class="cf-trash-btn" onclick="deleteWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')" title="Supprimer le monde">
@@ -1924,7 +1924,7 @@ window.openWorldCheats = async (instanceId, folder) => {
     const data = await api().get_world_cheats(instanceId, folder);
     document.getElementById("wc-instance-id").value = instanceId;
     document.getElementById("wc-world-folder").value = folder;
-    document.getElementById("wc-modal-title").textContent = `Cheats Solo — ${data.world_name || folder}`;
+    document.getElementById("wc-modal-title").textContent = `Commandes Solo — ${data.world_name || folder}`;
     populateWorldCheatsModal(data);
     document.getElementById("modal-world-cheats").classList.remove("hidden");
   } catch (err) {
@@ -2874,7 +2874,7 @@ function setupEvents() {
         weather_cycle: document.getElementById("wc-weather").checked,
         fire_tick: document.getElementById("wc-fire").checked,
       },
-      "Cheats Solo appliqués sur le monde !"
+      "Commandes & règles appliquées sur le monde !"
     );
 
   // Skins Wardrobe import
