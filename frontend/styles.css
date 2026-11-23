@@ -158,11 +158,8 @@ body {
 }
 
 .brand-moon {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  object-fit: cover;
-  display: block;
+  width: 18px;
+  height: 18px;
 }
 .grad-start,
 .grad-end {
