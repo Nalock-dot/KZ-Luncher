@@ -16,7 +16,7 @@ from typing import Any
 
 from backend.mojang_api import create_http_session
 from backend.optimizer import merge_minecraft_options
-from backend.security import is_safe_filename, scan_mod_jar
+from backend.security import is_safe_filename, redact_sensitive_text, scan_mod_jar
 
 FABRIC_META_URL = "https://meta.fabricmc.net/v2"
 QUILT_META_URL = "https://meta.quiltmc.org/v3"
@@ -49,6 +49,116 @@ def slugify(name: str) -> str:
     """Create a filesystem-safe instance ID."""
     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", name.strip().lower()).strip("-")
     return cleaned or "instance"
+
+
+def _extract_jar_icon(zf: zipfile.ZipFile, icon_ref: Any) -> str:
+    """Safely extract an embedded PNG icon from a mod JAR as a base64 data URI."""
+    candidates: list[str] = []
+    if isinstance(icon_ref, str) and icon_ref.strip():
+        candidates.append(icon_ref.strip().lstrip("/"))
+    elif isinstance(icon_ref, dict):
+        # Pick largest or 64px icon from size map
+        for pref in ("64", "128", "48", "32", "256"):
+            if pref in icon_ref and isinstance(icon_ref[pref], str):
+                candidates.append(icon_ref[pref].strip().lstrip("/"))
+        for val in icon_ref.values():
+            if isinstance(val, str):
+                candidates.append(val.strip().lstrip("/"))
+
+    for cand in candidates:
+        if not cand.lower().endswith(".png"):
+            continue
+        try:
+            info = zf.getinfo(cand)
+            if info.file_size <= 0 or info.file_size > 262_144:
+                continue
+            raw = zf.read(info)
+            return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+        except (KeyError, OSError, zipfile.BadZipFile):
+            continue
+    return ""
+
+
+def _format_authors(raw_authors: Any) -> str:
+    if isinstance(raw_authors, str):
+        return raw_authors.strip() or "—"
+    if isinstance(raw_authors, dict):
+        names = [str(k).strip() for k in raw_authors.keys() if str(k).strip()]
+        return ", ".join(names[:2]) if names else "—"
+    if isinstance(raw_authors, list):
+        names: list[str] = []
+        for entry in raw_authors:
+            if isinstance(entry, str) and entry.strip():
+                names.append(entry.strip())
+            elif isinstance(entry, dict) and entry.get("name"):
+                names.append(str(entry["name"]).strip())
+        return ", ".join(names[:2]) if names else "—"
+    return "—"
+
+
+def _inspect_mod_jar(jar_path: Path) -> dict[str, Any]:
+    """Read real CurseForge-style metadata (name, icon, author, version, env) from a mod JAR."""
+    stem = jar_path.name
+    for suffix in (".jar.disabled", ".jar"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    fallback_name = re.sub(r"[_-]+", " ", stem).strip() or jar_path.name
+    meta: dict[str, Any] = {
+        "filename": jar_path.name,
+        "enabled": jar_path.name.endswith(".jar"),
+        "size_kb": max(1, jar_path.stat().st_size // 1024),
+        "display_name": fallback_name,
+        "version": "",
+        "author": "—",
+        "description": "",
+        "environment": "both",  # "client" | "server" | "both"
+        "icon_data_url": "",
+    }
+    try:
+        with zipfile.ZipFile(jar_path, "r") as zf:
+            names = set(zf.namelist())
+            if "fabric.mod.json" in names:
+                raw = json.loads(zf.read("fabric.mod.json").decode("utf-8", errors="replace"))
+                if isinstance(raw, dict):
+                    meta["display_name"] = str(raw.get("name") or fallback_name).strip()
+                    meta["version"] = str(raw.get("version") or "").strip()
+                    meta["author"] = _format_authors(raw.get("authors"))
+                    meta["description"] = " ".join(str(raw.get("description") or "").split())[:180]
+                    env = str(raw.get("environment") or "*").lower().strip()
+                    meta["environment"] = env if env in ("client", "server") else "both"
+                    meta["icon_data_url"] = _extract_jar_icon(zf, raw.get("icon"))
+            elif "quilt.mod.json" in names:
+                raw = json.loads(zf.read("quilt.mod.json").decode("utf-8", errors="replace"))
+                ql = raw.get("quilt_loader", {}) if isinstance(raw, dict) else {}
+                md = ql.get("metadata", {}) if isinstance(ql, dict) else {}
+                meta["display_name"] = str(md.get("name") or fallback_name).strip()
+                meta["version"] = str(ql.get("version") or "").strip()
+                meta["author"] = _format_authors(md.get("contributors"))
+                meta["description"] = " ".join(str(md.get("description") or "").split())[:180]
+                meta["icon_data_url"] = _extract_jar_icon(zf, md.get("icon"))
+            else:
+                toml_name = next(
+                    (c for c in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml") if c in names),
+                    None,
+                )
+                if toml_name:
+                    text = zf.read(toml_name).decode("utf-8", errors="replace")
+                    m_name = re.search(r'displayName\s*=\s*"([^"]+)"', text)
+                    m_ver = re.search(r'version\s*=\s*"([^"]+)"', text)
+                    m_auth = re.search(r'authors\s*=\s*"([^"]+)"', text)
+                    m_logo = re.search(r'logoFile\s*=\s*"([^"]+)"', text)
+                    if m_name:
+                        meta["display_name"] = m_name.group(1).strip()
+                    if m_ver and "${" not in m_ver.group(1):
+                        meta["version"] = m_ver.group(1).strip()
+                    if m_auth:
+                        meta["author"] = m_auth.group(1).strip()
+                    if m_logo:
+                        meta["icon_data_url"] = _extract_jar_icon(zf, m_logo.group(1))
+    except (zipfile.BadZipFile, json.JSONDecodeError, OSError, KeyError):
+        pass
+    return meta
 
 
 def _load_instance_dataclass(raw: dict[str, Any]) -> GameInstance:
@@ -272,21 +382,15 @@ class InstanceManager:
         return False
 
     def list_installed_mods(self, instance_id: str) -> list[dict[str, Any]]:
-        """List .jar and .jar.disabled files inside an instance's mods directory."""
+        """List .jar and .jar.disabled files inside an instance's mods directory with JAR metadata."""
         mods_dir = self.instance_game_dir(instance_id) / "mods"
         if not mods_dir.exists():
             return []
         mods = []
-        for jar in sorted(mods_dir.glob("*.jar*")):
+        for jar in sorted(mods_dir.glob("*.jar*"), key=lambda p: p.name.lower()):
             if not (jar.name.endswith(".jar") or jar.name.endswith(".jar.disabled")):
                 continue
-            mods.append(
-                {
-                    "filename": jar.name,
-                    "enabled": jar.name.endswith(".jar"),
-                    "size_kb": max(1, jar.stat().st_size // 1024),
-                }
-            )
+            mods.append(_inspect_mod_jar(jar))
         return mods
 
     def toggle_mod(self, instance_id: str, filename: str) -> bool:
@@ -378,10 +482,18 @@ class InstanceManager:
             return True
         return False
 
-    # --- Resource Packs & Shader Packs ---
+    # --- Resource Packs, Shader Packs & Data Packs ---
+    @staticmethod
+    def _pack_folder_name(kind: str) -> str:
+        if kind == "shaderpacks":
+            return "shaderpacks"
+        if kind == "datapacks":
+            return "datapacks"
+        return "resourcepacks"
+
     def list_packs(self, instance_id: str, kind: str = "resourcepacks") -> list[dict[str, Any]]:
-        """List installed resourcepacks or shaderpacks for an instance."""
-        folder_name = "shaderpacks" if kind == "shaderpacks" else "resourcepacks"
+        """List installed resourcepacks, shaderpacks, or datapacks for an instance."""
+        folder_name = self._pack_folder_name(kind)
         packs_dir = self.instance_game_dir(instance_id) / folder_name
         if not packs_dir.exists():
             return []
@@ -404,10 +516,10 @@ class InstanceManager:
         return items
 
     def delete_pack(self, instance_id: str, kind: str, filename: str) -> bool:
-        """Remove a resource pack or shader pack safely."""
+        """Remove a resource pack, shader pack, or data pack safely."""
         if not is_safe_filename(filename):
             return False
-        folder_name = "shaderpacks" if kind == "shaderpacks" else "resourcepacks"
+        folder_name = self._pack_folder_name(kind)
         target = self.instance_game_dir(instance_id) / folder_name / filename
         if not target.exists():
             return False
@@ -416,6 +528,97 @@ class InstanceManager:
         else:
             target.unlink()
         return True
+
+    def get_instance_overview(self, instance_id: str) -> dict[str, Any]:
+        """Return CurseForge-style summary counts and disk telemetry for an instance."""
+        inst = self.get_instance(instance_id)
+        if not inst:
+            raise ValueError(f"Instance introuvable : {instance_id}")
+        game_dir = self.instance_game_dir(instance_id)
+        mods_dir = game_dir / "mods"
+        mods_all = (
+            [p for p in mods_dir.glob("*.jar*") if p.name.endswith(".jar") or p.name.endswith(".jar.disabled")]
+            if mods_dir.exists()
+            else []
+        )
+        mods_enabled = sum(1 for p in mods_all if p.name.endswith(".jar"))
+        rp_count = len(self.list_packs(instance_id, "resourcepacks"))
+        sh_count = len(self.list_packs(instance_id, "shaderpacks"))
+        dp_count = len(self.list_packs(instance_id, "datapacks"))
+        saves_dir = game_dir / "saves"
+        worlds_count = len([p for p in saves_dir.iterdir() if p.is_dir()]) if saves_dir.exists() else 0
+        ss_dir = game_dir / "screenshots"
+        ss_count = len(list(ss_dir.glob("*.png"))) if ss_dir.exists() else 0
+        total_bytes = sum(f.stat().st_size for f in game_dir.rglob("*") if f.is_file()) if game_dir.exists() else 0
+        return {
+            "id": inst.id,
+            "mods_count": len(mods_all),
+            "mods_enabled_count": mods_enabled,
+            "datapacks_count": dp_count,
+            "resourcepacks_count": rp_count,
+            "shaders_count": sh_count,
+            "worlds_count": worlds_count,
+            "screenshots_count": ss_count,
+            "total_content_count": len(mods_all) + dp_count + rp_count + sh_count + worlds_count,
+            "disk_mb": round(total_bytes / (1024 * 1024), 1),
+        }
+
+    def read_instance_latest_log(self, instance_id: str, max_lines: int = 350) -> dict[str, Any]:
+        """Read the tail of an instance's logs/latest.log with sensitive token redaction."""
+        log_file = self.instance_game_dir(instance_id) / "logs" / "latest.log"
+        if not log_file.exists():
+            return {"exists": False, "path": str(log_file), "lines": [], "updated_at": ""}
+        try:
+            raw = log_file.read_text(encoding="utf-8", errors="replace")
+            all_lines = raw.splitlines()
+            tail = [redact_sensitive_text(line) for line in all_lines[-max_lines:]]
+            updated = datetime.fromtimestamp(log_file.stat().st_mtime).strftime("%d/%m/%Y %H:%M")
+            return {
+                "exists": True,
+                "path": str(log_file),
+                "lines": tail,
+                "total_lines": len(all_lines),
+                "updated_at": updated,
+            }
+        except OSError:
+            return {"exists": False, "path": str(log_file), "lines": [], "updated_at": ""}
+
+    def list_instance_screenshots(self, instance_id: str, limit: int = 60) -> list[dict[str, Any]]:
+        """List Minecraft screenshots belonging to a specific instance."""
+        inst = self.get_instance(instance_id)
+        if not inst:
+            return []
+        ss_dir = self.instance_game_dir(instance_id) / "screenshots"
+        if not ss_dir.exists():
+            return []
+        items: list[tuple[float, dict[str, Any]]] = []
+        for img in ss_dir.glob("*.png"):
+            try:
+                stat = img.stat()
+                items.append(
+                    (
+                        stat.st_mtime,
+                        {
+                            "instance_id": inst.id,
+                            "instance_name": inst.name,
+                            "filename": img.name,
+                            "path": str(img),
+                            "size_kb": max(1, stat.st_size // 1024),
+                            "mtime": stat.st_mtime,
+                        },
+                    )
+                )
+            except OSError:
+                continue
+        items.sort(key=lambda pair: pair[0], reverse=True)
+        selected = [entry for _, entry in items[:limit]]
+        for entry in selected:
+            try:
+                raw = Path(entry["path"]).read_bytes()
+                entry["data_url"] = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+            except OSError:
+                entry["data_url"] = ""
+        return selected
 
     # --- Quick options.txt Editor ---
     def read_quick_options(self, instance_id: str) -> dict[str, str]:

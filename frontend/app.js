@@ -18,6 +18,10 @@ const state = {
   lightboxIdx: -1,
   skins: [],
   activeSkin: null,
+  cosmetics: { catalog: [], equipped: {}, color: "#22c55e", presets: [] },
+  skinsMode: "wardrobe",
+  lockerCategory: "all",
+  lockerOnlyEquipped: false,
   currentAccountSkinUrl: "",
   previewSkinId: "",
   homeSkinMode: "3d",
@@ -34,6 +38,11 @@ const state = {
   playSeconds: 0,
   liveRamMb: 0,
   managedInstanceId: "",
+  instancesView: "grid",
+  detailMainTab: "content",
+  detailContentTab: "mods",
+  detailModsCache: [],
+  detailShotsCache: [],
   allLogs: [],
   currentLightboxPath: "",
 };
@@ -404,6 +413,7 @@ function renderAll() {
   renderHome();
   renderInstances();
   renderSkins();
+  renderLocker();
   renderSettings();
   applyLanguage(state.settings.language || "fr");
 }
@@ -508,35 +518,135 @@ window.toggleInstanceMenu = (event, id) => {
   if (wasHidden) target.classList.remove("hidden");
 };
 
+function renderLoaderChipIcon(loader) {
+  const l = String(loader || "vanilla").toLowerCase();
+  if (l === "fabric") {
+    return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>`;
+  }
+  if (l === "quilt") {
+    return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>`;
+  }
+  return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z"/><path d="M3 7l9 5 9-5"/><path d="M12 12v10"/></svg>`;
+}
+
+function renderEnvIcon(env) {
+  if (env === "client") {
+    return `<span class="cf-env-icon" title="Client uniquement"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></span>`;
+  }
+  if (env === "server") {
+    return `<span class="cf-env-icon" title="Serveur uniquement"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg></span>`;
+  }
+  return `<span class="cf-env-icon" title="Client & Serveur"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="13" height="10" rx="1.5"/><line x1="6" y1="18" x2="11" y2="18"/><rect x="17" y="6" width="5" height="12" rx="1"/></svg></span>`;
+}
+
+function formatModSize(kb) {
+  const n = Number(kb || 0);
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} MB`;
+  return `${n} KB`;
+}
+
+function renderInstanceCoverHtml(inst, large = false) {
+  if (inst && inst.icon_data_url) {
+    return `<img class="cf-cover-img" src="${inst.icon_data_url}" alt="" />`;
+  }
+  const key = inst && INSTANCE_ICONS[inst.icon] ? inst.icon : "cube";
+  const accent = escapeHtml((inst && inst.accent) || "#22c55e");
+  return `
+    <div class="cf-cover-art ${large ? "cf-cover-art-lg" : ""}" style="--inst-accent:${accent}">
+      <div class="cf-cover-emblem" style="color:${accent}">${INSTANCE_ICONS[key]}</div>
+    </div>`;
+}
+
+function showInstancesGallery() {
+  state.managedInstanceId = "";
+  document.getElementById("instance-detail-view").classList.add("hidden");
+  document.getElementById("instances-gallery-view").classList.remove("hidden");
+  renderInstances();
+}
+
 function renderInstances() {
   const grid = document.getElementById("instances-grid");
   const activeId = state.settings.active_instance_id;
-  grid.innerHTML = state.instances
-    .map(
-      (inst) => `
-      <div class="instance-card ${inst.id === activeId ? "active" : ""}">
-        <div class="instance-stripe" style="background:${escapeHtml(inst.accent || "#22c55e")}"></div>
-        <div class="instance-top">
-          <div style="display:flex;align-items:center;gap:11px;min-width:0;">
-            <div class="instance-logo">${renderInstanceLogoHtml(inst)}</div>
-            <div style="min-width:0;">
-              <h3 style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(inst.name)}</h3>
-              <div class="muted">MC ${escapeHtml(inst.mc_version)} · ${formatPlaytime(inst.playtime_seconds)}</div>
-            </div>
+  const query = (document.getElementById("instances-search")?.value || "").trim().toLowerCase();
+  const loaderFilter = (document.getElementById("instances-loader-filter")?.value || "").toLowerCase();
+  const sortBy = document.getElementById("instances-sort")?.value || "recent";
+
+  let list = state.instances.filter((inst) => {
+    if (query && !`${inst.name} ${inst.mc_version} ${inst.loader}`.toLowerCase().includes(query)) return false;
+    if (loaderFilter && String(inst.loader || "").toLowerCase() !== loaderFilter) return false;
+    return true;
+  });
+
+  if (sortBy === "name") {
+    list.sort((a, b) => a.name.localeCompare(b.name));
+  } else if (sortBy === "playtime") {
+    list.sort((a, b) => (b.playtime_seconds || 0) - (a.playtime_seconds || 0));
+  } else if (sortBy === "mods") {
+    list.sort((a, b) => (b.mods_count || 0) - (a.mods_count || 0));
+  } else {
+    list.sort((a, b) => {
+      if (a.id === activeId) return -1;
+      if (b.id === activeId) return 1;
+      return String(b.last_played || "").localeCompare(String(a.last_played || ""));
+    });
+  }
+
+  const isList = state.instancesView === "list";
+  grid.className = isList ? "cf-instances-list" : "cf-instances-grid";
+
+  if (!list.length) {
+    grid.innerHTML = `<div class="muted" style="padding:20px;">Aucune instance ne correspond à ton filtre.</div>`;
+  } else if (isList) {
+    grid.innerHTML = list
+      .map(
+        (inst) => `
+      <div class="cf-list-row ${inst.id === activeId ? "active" : ""}" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">
+        <div class="cf-list-thumb">${renderInstanceCoverHtml(inst, false)}</div>
+        <div class="cf-list-main">
+          <div class="cf-list-title">
+            <span>${escapeHtml(inst.name)}</span>
+            ${inst.id === activeId ? `<span class="hero-badge">ACTIVE</span>` : ""}
           </div>
-          <span class="loader-badge">${escapeHtml(inst.loader)}</span>
+          <div class="muted">
+            ${escapeHtml((inst.loader || "vanilla").toUpperCase())} ${escapeHtml(inst.mc_version)} · ${inst.mods_count || 0} mod(s) · ${formatPlaytime(inst.playtime_seconds)} · ${inst.ram_mb > 0 ? `${inst.ram_mb} MB` : "RAM globale"}
+          </div>
         </div>
-        <div class="muted">
-          ${inst.mods_count || 0} mod(s) · ${inst.ram_mb > 0 ? `${inst.ram_mb} MB` : "RAM globale"}
-        </div>
-        <div class="instance-actions">
-          <button class="primary-btn" onclick="playSpecificInstance('${jsArg(inst.id)}')">Jouer</button>
-          <button class="ghost-btn" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">Gérer</button>
+        <div class="btn-row" onclick="event.stopPropagation()">
+          <button class="primary-btn" onclick="playSpecificInstance('${jsArg(inst.id)}')">&#x25B6; Jouer</button>
+          <button class="ghost-btn" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">Ouvrir</button>
           <button class="ghost-btn" onclick="openTurboModal('${jsArg(inst.id)}')">FPS</button>
-          <div class="instance-menu-wrap">
-            <button class="ghost-btn" onclick="toggleInstanceMenu(event, '${jsArg(inst.id)}')" title="Plus d'actions">&#x22EF;</button>
+        </div>
+      </div>`
+      )
+      .join("");
+  } else {
+    grid.innerHTML = list
+      .map(
+        (inst) => `
+      <article class="cf-card ${inst.id === activeId ? "active" : ""}" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">
+        <div class="cf-card-cover">
+          ${renderInstanceCoverHtml(inst, true)}
+          <div class="cf-card-badges">
+            <span class="cf-pill-badge" title="${escapeHtml(inst.loader)}">${renderLoaderChipIcon(inst.loader)}</span>
+            <span class="cf-pill-badge">${escapeHtml(inst.mc_version)}</span>
+          </div>
+          ${inst.id === activeId ? `<span class="cf-active-pill">ACTIVE</span>` : ""}
+          <div class="cf-card-hover" onclick="event.stopPropagation()">
+            <button class="primary-btn cf-hover-play" onclick="playSpecificInstance('${jsArg(inst.id)}')">&#x25B6; Jouer</button>
+            <button class="ghost-btn cf-hover-open" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">Ouvrir</button>
+          </div>
+        </div>
+        <div class="cf-card-foot">
+          <div class="cf-card-meta">
+            <div class="cf-card-name" title="${escapeHtml(inst.name)}">${escapeHtml(inst.name)}</div>
+            <div class="cf-card-sub">${inst.mods_count || 0} mod(s) · ${formatPlaytime(inst.playtime_seconds)}</div>
+          </div>
+          <div class="instance-menu-wrap" onclick="event.stopPropagation()">
+            <button class="ghost-btn cf-more-btn" onclick="toggleInstanceMenu(event, '${jsArg(inst.id)}')" title="Plus d'actions">&#x22EE;</button>
             <div class="instance-dropdown hidden" id="inst-menu-${escapeHtml(inst.id)}">
+              <button onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">Gérer l'instance</button>
               <button onclick="openEditInstance('${jsArg(inst.id)}')">Modifier &amp; Logo</button>
+              <button onclick="openTurboModal('${jsArg(inst.id)}')">Optimiser FPS (Turbo)</button>
               <button onclick="exportInstancePack('${jsArg(inst.id)}')">Exporter (.mrpack)</button>
               <button onclick="createShortcut('${jsArg(inst.id)}')">Raccourci Bureau</button>
               <button onclick="duplicateInstance('${jsArg(inst.id)}')">Dupliquer</button>
@@ -549,9 +659,20 @@ function renderInstances() {
             </div>
           </div>
         </div>
-      </div>`
-    )
-    .join("");
+      </article>`
+      )
+      .join("");
+  }
+
+  // Keep open detail workspace header in sync if editing name/logo/RAM
+  if (state.managedInstanceId && !document.getElementById("instance-detail-view").classList.contains("hidden")) {
+    const inst = state.instances.find((i) => i.id === state.managedInstanceId);
+    if (inst) {
+      populateInstanceDetailHeader(inst);
+    } else {
+      showInstancesGallery();
+    }
+  }
 }
 
 function renderIconPicker(containerId, currentKey, onPick) {
@@ -731,6 +852,183 @@ window.deleteSkinItem = async (skinId) => {
   renderSkins();
   renderSidebarAccount();
   showToast("Skin supprimé");
+};
+
+/* ==================== K4ZOKU COSMETIC LOCKER (LUNAR CLIENT STYLE) ==================== */
+function syncCosmeticsTo3D() {
+  if (homeSkin3D && typeof homeSkin3D.setCosmetics === "function") {
+    homeSkin3D.setCosmetics(state.cosmetics);
+  }
+  if (wardrobeSkin3D && typeof wardrobeSkin3D.setCosmetics === "function") {
+    wardrobeSkin3D.setCosmetics(state.cosmetics);
+  }
+}
+
+function getPreviewBaseSkinUrl() {
+  if (state.previewSkinId && state.previewSkinId !== "__self__") {
+    const found = state.skins.find((s) => s.id === state.previewSkinId);
+    if (found && found.data_url) return { url: found.data_url, variant: found.variant || "classic", name: found.name };
+  }
+  if (state.activeSkin && state.activeSkin.data_url) {
+    return { url: state.activeSkin.data_url, variant: state.activeSkin.variant || "classic", name: state.activeSkin.name };
+  }
+  return {
+    url: state.currentAccountSkinUrl || "",
+    variant: document.getElementById("skin-import-variant")?.value || "classic",
+    name: state.activeAccount?.username || "K4ZOKU",
+  };
+}
+
+function renderLocker() {
+  const cos = state.cosmetics || { catalog: [], equipped: {}, color: "#22c55e", presets: [] };
+  const eq = cos.equipped || {};
+  const color = cos.color || "#22c55e";
+  const byId = Object.fromEntries((cos.catalog || []).map((c) => [c.id, c]));
+  const equippedCount = Object.values(eq).filter(Boolean).length;
+
+  const badge = document.getElementById("locker-equipped-count");
+  if (badge) badge.textContent = String(equippedCount);
+
+  // Subtle dynamic studio spotlight matching chosen 3D cosmetic color
+  const stage = document.getElementById("wardrobe-skin-3d");
+  if (stage) {
+    stage.style.setProperty("--cos-spotlight", color);
+  }
+
+  // Render Live 6-Slot Equipped Dock under 3D Character
+  const dock = document.getElementById("locker-equipped-dock");
+  if (dock) {
+    const slotDefs = [
+      { key: "cape", label: "Cape" },
+      { key: "wings", label: "Ailes" },
+      { key: "hat", label: "Tête" },
+      { key: "face", label: "Visage" },
+      { key: "outfit", label: "Style" },
+      { key: "aura", label: "Aura" },
+    ];
+    dock.innerHTML = slotDefs
+      .map((s) => {
+        const itemId = eq[s.key];
+        const item = itemId ? byId[itemId] : null;
+        if (!item) {
+          return `<div class="dock-slot"><span class="dock-slot-lbl">${s.label}</span><span class="dock-slot-empty">—</span></div>`;
+        }
+        return `
+        <div class="dock-slot active" style="--dock-col:${escapeHtml(color)}" title="${escapeHtml(item.name)}">
+          <span class="dock-slot-lbl">${s.label}</span>
+          <span class="dock-slot-val">${escapeHtml(item.name)}</span>
+          <button type="button" class="dock-slot-x" onclick="unequipCosmeticSlot('${jsArg(s.key)}')" title="Retirer">✕</button>
+        </div>`;
+      })
+      .join("");
+  }
+
+  const colorInput = document.getElementById("locker-color-input");
+  if (colorInput) colorInput.value = color;
+  document.querySelectorAll("#locker-color-swatches .locker-swatch").forEach((sw) => {
+    sw.classList.toggle("active", (sw.dataset.lcolor || "").toLowerCase() === color.toLowerCase());
+  });
+
+  const isPresets = state.lockerCategory === "presets";
+  document.getElementById("locker-grid").classList.toggle("hidden", isPresets);
+  document.getElementById("locker-presets-pane").classList.toggle("hidden", !isPresets);
+
+  if (isPresets) {
+    const pGrid = document.getElementById("locker-presets-grid");
+    const presets = cos.presets || [];
+    if (!presets.length) {
+      pGrid.innerHTML = `<div class="muted">Aucun preset sauvegardé.</div>`;
+      return;
+    }
+    pGrid.innerHTML = presets
+      .map((p) => {
+        const names = Object.values(p.equipped || {})
+          .filter(Boolean)
+          .map((id) => byId[id]?.name || id);
+        return `
+        <div class="locker-preset-card">
+          <div class="locker-preset-top">
+            <span class="locker-preset-dot" style="background:${escapeHtml(p.color)}"></span>
+            <strong class="locker-preset-name">${escapeHtml(p.name)}</strong>
+            <span class="loader-badge">${names.length} item(s)</span>
+          </div>
+          <div class="muted" style="font-size:11.5px;min-height:30px;">${names.length ? escapeHtml(names.join(" · ")) : "Aucun cosmétique"}</div>
+          <div class="btn-row" style="margin-top:auto;">
+            <button class="primary-btn" style="flex:1;height:28px;font-size:11.5px;" onclick="applyCosmeticPreset('${jsArg(p.id)}')">Équiper</button>
+            <button class="danger-btn" style="height:28px;padding:0 8px;" onclick="deleteCosmeticPreset('${jsArg(p.id)}')">✕</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+    return;
+  }
+
+  const rarityLabels = {
+    signature: "K4ZOKU",
+    legendary: "Légendaire",
+    epic: "Épique",
+    rare: "Rare",
+  };
+  const query = (document.getElementById("locker-search")?.value || "").trim().toLowerCase();
+  const rarityFilter = document.getElementById("locker-rarity-filter")?.value || "";
+
+  const items = (cos.catalog || []).filter((item) => {
+    if (state.lockerCategory !== "all" && item.slot !== state.lockerCategory) return false;
+    if (rarityFilter && item.rarity !== rarityFilter) return false;
+    if (state.lockerOnlyEquipped && eq[item.slot] !== item.id) return false;
+    if (query && !`${item.name} ${item.desc} ${item.slot}`.toLowerCase().includes(query)) return false;
+    return true;
+  });
+
+  const grid = document.getElementById("locker-grid");
+  if (!items.length) {
+    grid.innerHTML = `<div class="cf-empty-row" style="grid-column:1/-1;">Aucun cosmétique trouvé pour ce filtre.</div>`;
+    return;
+  }
+
+  grid.innerHTML = items
+    .map((item) => {
+      const isEquipped = eq[item.slot] === item.id;
+      const preview = typeof window.getCosmeticPreviewHtml === "function" ? window.getCosmeticPreviewHtml(item, color) : "";
+      return `
+      <div class="cos-card rarity-${escapeHtml(item.rarity)} ${isEquipped ? "equipped" : ""}" style="--cos-tint:${escapeHtml(color)}" onclick="toggleCosmeticItem('${jsArg(item.id)}')">
+        <div class="cos-rarity-bar"></div>
+        <div class="cos-card-top">
+          <span class="cos-rarity-tag">${escapeHtml(rarityLabels[item.rarity] || item.rarity)}</span>
+          ${isEquipped ? `<span class="cos-eq-check" title="Équipé">✓</span>` : `<span class="cos-mode-pill">3D</span>`}
+        </div>
+        <div class="cos-preview-stage">${preview}</div>
+        <div class="cos-card-name">${escapeHtml(item.name)}</div>
+        <div class="cos-card-desc">${escapeHtml(item.desc)}</div>
+        <div class="cos-card-cta">${isEquipped ? "Équipé" : "Équiper"}</div>
+      </div>`;
+    })
+    .join("");
+}
+
+window.toggleCosmeticItem = async (itemId) => {
+  state.cosmetics = await api().equip_cosmetic(itemId);
+  syncCosmeticsTo3D();
+  renderLocker();
+};
+
+window.unequipCosmeticSlot = async (slot) => {
+  state.cosmetics = await api().unequip_cosmetic_slot(slot);
+  syncCosmeticsTo3D();
+  renderLocker();
+};
+
+window.applyCosmeticPreset = async (presetId) => {
+  state.cosmetics = await api().apply_cosmetics_preset(presetId);
+  syncCosmeticsTo3D();
+  renderLocker();
+  showToast("Preset K4ZOKU équipé !", "success");
+};
+
+window.deleteCosmeticPreset = async (presetId) => {
+  state.cosmetics = await api().delete_cosmetics_preset(presetId);
+  renderLocker();
+  showToast("Preset supprimé");
 };
 
 /* ==================== STORAGE & STATS TAB ==================== */
@@ -1239,62 +1537,213 @@ window.createShortcut = async (id) => {
   }
 };
 
-/* ==================== UNIFIED INSTANCE MANAGER (MODS / WORLDS / PACKS / OPTIONS) ==================== */
-window.openInstanceMods = async (id, name) => {
+/* ==================== CURSEFORGE-REVISITED FULL INSTANCE WORKSPACE ==================== */
+function formatLastPlayed(iso) {
+  if (!iso) return "Jamais lancé";
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return iso;
+    return dt.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  } catch {
+    return iso;
+  }
+}
+
+function updateDetailTurboState() {
+  const btn = document.getElementById("btn-detail-turbo");
+  if (!btn) return;
+  const hasTurboMods = (state.detailModsCache || []).some((m) =>
+    /sodium|lithium|ferritecore/i.test(`${m.display_name || ""} ${m.filename || ""}`)
+  );
+  const engaged = Boolean(
+    hasTurboMods || (state.turboActivatedIds && state.turboActivatedIds.has(state.managedInstanceId))
+  );
+  btn.classList.toggle("is-turbo-active", engaged);
+  const txt = btn.querySelector(".turbo-btn-text");
+  if (txt) txt.textContent = engaged ? "KZ Turbo · Actif" : "KZ Turbo";
+}
+
+function populateInstanceDetailHeader(inst) {
+  if (!inst) return;
+  const activeId = state.settings.active_instance_id;
+  document.getElementById("detail-inst-cover").innerHTML = renderInstanceCoverHtml(inst, true);
+  document.getElementById("detail-inst-name").textContent = inst.name;
+  document.getElementById("detail-inst-active-badge").classList.toggle("hidden", inst.id !== activeId);
+  const ramLabel = inst.ram_mb > 0 ? `${inst.ram_mb} MB dédiés` : "RAM globale";
+  const sourceLabel = inst.modpack_source ? `Modpack · ${inst.modpack_source}` : "Mon profil";
+  document.getElementById("detail-inst-sub").textContent = `${sourceLabel} · ${ramLabel}`;
+  document.getElementById("detail-meta-lastplayed").textContent = formatLastPlayed(inst.last_played);
+  document.getElementById("detail-meta-playtime").textContent = formatPlaytime(inst.playtime_seconds);
+  document.getElementById("detail-meta-mc").textContent = inst.mc_version;
+  const loaderLabel =
+    inst.loader && inst.loader !== "vanilla"
+      ? `${inst.loader.charAt(0).toUpperCase() + inst.loader.slice(1)}${inst.loader_version ? ` - ${inst.loader_version}` : ""}`
+      : "Vanilla";
+  document.getElementById("detail-meta-loader").textContent = loaderLabel;
+  document.getElementById("btn-detail-delete").classList.toggle("hidden", state.instances.length <= 1);
+}
+
+async function refreshInstanceOverview(instanceId) {
+  try {
+    const ov = await api().get_instance_overview(instanceId);
+    document.getElementById("detail-meta-disk").textContent = `${ov.disk_mb} MB`;
+    document.getElementById("detail-count-content").textContent = String(ov.total_content_count || 0);
+    document.getElementById("detail-count-shots").textContent = String(ov.screenshots_count || 0);
+    document.getElementById("detail-count-mods").textContent = String(ov.mods_count || 0);
+    document.getElementById("detail-count-datapacks").textContent = String(ov.datapacks_count || 0);
+    document.getElementById("detail-count-rp").textContent = String(ov.resourcepacks_count || 0);
+    document.getElementById("detail-count-shaders").textContent = String(ov.shaders_count || 0);
+    document.getElementById("detail-count-worlds").textContent = String(ov.worlds_count || 0);
+  } catch {}
+}
+
+window.openInstanceMods = async (id, _name = "") => {
   closeAllInstanceMenus();
+  const inst = state.instances.find((i) => i.id === id);
+  if (!inst) return;
   state.managedInstanceId = id;
-  document.getElementById("modal-mods-title").textContent = `Gérer — ${name}`;
-  document.getElementById("modal-instance-mods").classList.remove("hidden");
-  switchInstanceMgrTab("mods");
+  switchTab("instances");
+  document.getElementById("instances-gallery-view").classList.add("hidden");
+  document.getElementById("instance-detail-view").classList.remove("hidden");
+  populateInstanceDetailHeader(inst);
+  refreshInstanceOverview(id);
+  switchDetailMainTab("content");
+  switchDetailContentTab("mods");
 };
 
-function switchInstanceMgrTab(subtab) {
-  document.querySelectorAll("#inst-mgr-tabs .pill-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.imtab === subtab);
+function switchDetailMainTab(mainTab) {
+  state.detailMainTab = mainTab;
+  document.querySelectorAll("#detail-main-tabs .cf-ptab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.dtab === mainTab);
   });
-  ["mods", "worlds", "packs", "options"].forEach((key) => {
-    document.getElementById(`im-pane-${key}`).classList.toggle("hidden", key !== subtab);
+  ["content", "logs", "screenshots", "options"].forEach((key) => {
+    document.getElementById(`dpane-${key}`).classList.toggle("hidden", key !== mainTab);
   });
   const id = state.managedInstanceId;
   if (!id) return;
-  if (subtab === "mods") refreshInstanceMods(id);
-  else if (subtab === "worlds") refreshInstanceWorlds(id);
-  else if (subtab === "packs") refreshInstancePacks(id);
-  else if (subtab === "options") refreshQuickOptions(id);
+  if (mainTab === "content") switchDetailContentTab(state.detailContentTab || "mods");
+  else if (mainTab === "logs") refreshInstanceLogs(id);
+  else if (mainTab === "screenshots") refreshInstanceShots(id);
+  else if (mainTab === "options") refreshQuickOptions(id);
 }
 
-async function refreshInstanceMods(instanceId) {
-  const mods = await api().list_instance_mods(instanceId);
+function switchDetailContentTab(ctab) {
+  state.detailContentTab = ctab;
+  document.querySelectorAll("#detail-content-tabs .cf-stab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.ctab === ctab);
+  });
+  ["mods", "datapacks", "resourcepacks", "shaders", "worlds"].forEach((key) => {
+    document.getElementById(`cpane-${key}`).classList.toggle("hidden", key !== ctab);
+  });
+  const id = state.managedInstanceId;
+  if (!id) return;
+  if (ctab === "mods") refreshInstanceMods(id);
+  else if (ctab === "worlds") refreshInstanceWorlds(id);
+  else refreshInstancePacks(id);
+}
+
+function switchInstanceMgrTab(subtab) {
+  if (subtab === "options") {
+    switchDetailMainTab("options");
+  } else if (subtab === "worlds") {
+    switchDetailMainTab("content");
+    switchDetailContentTab("worlds");
+  } else if (subtab === "packs") {
+    switchDetailMainTab("content");
+    switchDetailContentTab("resourcepacks");
+  } else {
+    switchDetailMainTab("content");
+    switchDetailContentTab("mods");
+  }
+}
+
+function renderDetailModsTable() {
+  const instanceId = state.managedInstanceId;
   const container = document.getElementById("installed-mods-list");
+  const query = (document.getElementById("detail-mods-search")?.value || "").trim().toLowerCase();
+  const statusFilter = document.getElementById("detail-mods-filter")?.value || "all";
+  const sortBy = document.getElementById("detail-mods-sort")?.value || "name";
+
+  let mods = (state.detailModsCache || []).filter((m) => {
+    if (statusFilter === "enabled" && !m.enabled) return false;
+    if (statusFilter === "disabled" && m.enabled) return false;
+    if (query) {
+      const hay = `${m.display_name || ""} ${m.filename || ""} ${m.author || ""}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+
+  if (sortBy === "size") {
+    mods.sort((a, b) => (b.size_kb || 0) - (a.size_kb || 0));
+  } else if (sortBy === "status") {
+    mods.sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.display_name || a.filename).localeCompare(b.display_name || b.filename));
+  } else {
+    mods.sort((a, b) => (a.display_name || a.filename).localeCompare(b.display_name || b.filename));
+  }
+
   if (!mods.length) {
-    container.innerHTML = `<div class="muted">Aucun mod installé dans cette instance.</div>`;
+    container.innerHTML = `<div class="cf-empty-row">Aucun mod installé${query || statusFilter !== "all" ? " pour ce filtre" : ""}. Clique sur <strong>+ Ajouter du contenu</strong> pour en installer depuis Modrinth !</div>`;
     return;
   }
+
   container.innerHTML = mods
-    .map(
-      (m) => `
-      <div class="installed-mod-row">
-        <div>
-          <div style="font-size:12.5px;font-weight:600;${m.enabled ? "" : "opacity:0.45;text-decoration:line-through;"}">${escapeHtml(m.filename)}</div>
-          <div class="muted">${m.size_kb} KB</div>
+    .map((m) => {
+      const name = m.display_name || m.filename;
+      const initials = escapeHtml(name.replace(/[^a-zA-Z0-9]/g, "").slice(0, 2).toUpperCase() || "M");
+      const iconHtml = m.icon_data_url
+        ? `<img class="cf-mod-icon" src="${m.icon_data_url}" alt="" />`
+        : `<div class="cf-mod-icon cf-mod-icon-fallback">${initials}</div>`;
+      const verBadge = m.version ? `<span class="cf-ver-tag">${escapeHtml(m.version)}</span>` : "";
+      return `
+      <div class="cf-table-row cf-mods-grid-cols ${m.enabled ? "" : "is-disabled"}">
+        <div class="cf-mod-cell">
+          ${iconHtml}
+          <div class="cf-mod-text">
+            <div class="cf-mod-title" title="${escapeHtml(m.description || name)}">${escapeHtml(name)} ${verBadge}</div>
+            <div class="cf-mod-file" title="${escapeHtml(m.filename)}">${escapeHtml(m.filename)}</div>
+          </div>
         </div>
-        <div class="btn-row">
-          <button class="ghost-btn" onclick="toggleMod('${jsArg(instanceId)}', '${jsArg(m.filename)}')">${m.enabled ? "Désactiver" : "Activer"}</button>
-          <button class="danger-btn" onclick="deleteMod('${jsArg(instanceId)}', '${jsArg(m.filename)}')">✕</button>
+        <div class="cf-author-cell" title="${escapeHtml(m.author || "—")}">${escapeHtml(m.author || "—")}</div>
+        <div style="text-align:center;">${renderEnvIcon(m.environment || "both")}</div>
+        <div class="cf-size-cell">${formatModSize(m.size_kb)}</div>
+        <div style="display:flex;justify-content:center;">
+          <label class="cf-switch" title="${m.enabled ? "Désactiver ce mod" : "Activer ce mod"}">
+            <input type="checkbox" ${m.enabled ? "checked" : ""} onchange="toggleMod('${jsArg(instanceId)}', '${jsArg(m.filename)}')" />
+            <span class="cf-switch-slider"></span>
+          </label>
         </div>
-      </div>`
-    )
+        <div style="display:flex;justify-content:flex-end;">
+          <button class="cf-trash-btn" onclick="deleteMod('${jsArg(instanceId)}', '${jsArg(m.filename)}')" title="Supprimer ce mod">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          </button>
+        </div>
+      </div>`;
+    })
     .join("");
 }
 
+async function refreshInstanceMods(instanceId) {
+  const container = document.getElementById("installed-mods-list");
+  container.innerHTML = `<div class="cf-empty-row">Lecture des métadonnées des mods...</div>`;
+  state.detailModsCache = await api().list_instance_mods(instanceId);
+  renderDetailModsTable();
+  updateDetailTurboState();
+  refreshInstanceOverview(instanceId);
+}
+
 window.toggleMod = async (instanceId, filename) => {
-  await api().toggle_mod(instanceId, filename);
-  await refreshInstanceMods(instanceId);
+  state.detailModsCache = await api().toggle_mod(instanceId, filename);
+  renderDetailModsTable();
+  refreshInstanceOverview(instanceId);
+  state.instances = await api().list_instances();
+  renderHome();
 };
 
 window.deleteMod = async (instanceId, filename) => {
-  await api().delete_mod(instanceId, filename);
-  await refreshInstanceMods(instanceId);
+  state.detailModsCache = await api().delete_mod(instanceId, filename);
+  renderDetailModsTable();
+  refreshInstanceOverview(instanceId);
   state.instances = await api().list_instances();
   renderAll();
 };
@@ -1303,21 +1752,28 @@ async function refreshInstanceWorlds(instanceId) {
   const worlds = await api().list_worlds(instanceId);
   const container = document.getElementById("installed-worlds-list");
   if (!worlds.length) {
-    container.innerHTML = `<div class="muted">Aucun monde trouvé dans saves/ pour cette instance.</div>`;
+    container.innerHTML = `<div class="cf-empty-row">Aucun monde trouvé dans <code>saves/</code> pour cette instance.</div>`;
     return;
   }
   container.innerHTML = worlds
     .map(
       (w) => `
-      <div class="installed-mod-row">
-        <div>
-          <div style="font-size:13px;font-weight:600;">${escapeHtml(w.folder)}</div>
-          <div class="muted">${w.size_mb} MB · ${escapeHtml(w.last_modified)}</div>
+      <div class="cf-table-row cf-pack-row">
+        <div class="cf-mod-cell">
+          <div class="cf-mod-icon cf-mod-icon-fallback">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"/></svg>
+          </div>
+          <div class="cf-mod-text">
+            <div class="cf-mod-title">${escapeHtml(w.folder)}</div>
+            <div class="cf-mod-file">${w.size_mb} MB · Modifié le ${escapeHtml(w.last_modified)}</div>
+          </div>
         </div>
         <div class="btn-row">
           <button class="primary-btn" style="height:28px;padding:0 10px;" onclick="backupWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')">Backup .zip</button>
           <button class="ghost-btn" onclick="openWorldFolder('${jsArg(w.path)}')">Dossier</button>
-          <button class="danger-btn" onclick="deleteWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')">✕</button>
+          <button class="cf-trash-btn" onclick="deleteWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')" title="Supprimer le monde">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+          </button>
         </div>
       </div>`
     )
@@ -1338,38 +1794,99 @@ window.openWorldFolder = (path) => api().open_file_location(path);
 window.deleteWorld = async (instanceId, folder) => {
   await api().delete_world(instanceId, folder);
   await refreshInstanceWorlds(instanceId);
+  refreshInstanceOverview(instanceId);
   showToast(`Monde supprimé : ${folder}`);
 };
 
 async function refreshInstancePacks(instanceId) {
-  const [rps, shs] = await Promise.all([
+  const [rps, shs, dps] = await Promise.all([
     api().list_packs(instanceId, "resourcepacks"),
     api().list_packs(instanceId, "shaderpacks"),
+    api().list_packs(instanceId, "datapacks"),
   ]);
-  const renderList = (items, kind, emptyMsg) => {
-    if (!items.length) return `<div class="muted">${emptyMsg}</div>`;
+  const renderList = (items, kind, emptyMsg, iconLabel) => {
+    if (!items.length) return `<div class="cf-empty-row">${emptyMsg}</div>`;
     return items
       .map(
         (p) => `
-        <div class="installed-mod-row">
-          <div>
-            <div style="font-size:12.5px;font-weight:600;">${escapeHtml(p.filename)}</div>
-            <div class="muted">${p.size_kb} KB</div>
+        <div class="cf-table-row cf-pack-row">
+          <div class="cf-mod-cell">
+            <div class="cf-mod-icon cf-mod-icon-fallback">${iconLabel}</div>
+            <div class="cf-mod-text">
+              <div class="cf-mod-title">${escapeHtml(p.filename)}</div>
+              <div class="cf-mod-file">${formatModSize(p.size_kb)} · ${p.is_dir ? "Dossier" : "Archive"}</div>
+            </div>
           </div>
-          <button class="danger-btn" onclick="deletePack('${jsArg(instanceId)}', '${kind}', '${jsArg(p.filename)}')">✕</button>
+          <button class="cf-trash-btn" onclick="deletePack('${jsArg(instanceId)}', '${kind}', '${jsArg(p.filename)}')" title="Supprimer">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+          </button>
         </div>`
       )
       .join("");
   };
-  document.getElementById("installed-rp-list").innerHTML = renderList(rps, "resourcepacks", "Aucun resource pack installé.");
-  document.getElementById("installed-sh-list").innerHTML = renderList(shs, "shaderpacks", "Aucun shader installé.");
+  document.getElementById("installed-rp-list").innerHTML = renderList(rps, "resourcepacks", "Aucun resource pack installé.", "RP");
+  document.getElementById("installed-sh-list").innerHTML = renderList(shs, "shaderpacks", "Aucun shader installé.", "SH");
+  document.getElementById("installed-dp-list").innerHTML = renderList(dps, "datapacks", "Aucun data pack dans datapacks/.", "DP");
 }
 
 window.deletePack = async (instanceId, kind, filename) => {
   await api().delete_pack(instanceId, kind, filename);
   await refreshInstancePacks(instanceId);
+  refreshInstanceOverview(instanceId);
   state.instances = await api().list_instances();
   renderAll();
+};
+
+async function refreshInstanceLogs(instanceId) {
+  const box = document.getElementById("detail-log-box");
+  const meta = document.getElementById("detail-log-meta");
+  box.innerHTML = `<div class="muted">Lecture de logs/latest.log...</div>`;
+  try {
+    const res = await api().read_instance_latest_log(instanceId);
+    if (!res.exists || !res.lines.length) {
+      meta.textContent = "Aucun fichier logs/latest.log trouvé";
+      box.innerHTML = `<div class="muted">Lance cette instance au moins une fois pour générer un journal Minecraft.</div>`;
+      return;
+    }
+    meta.textContent = `logs/latest.log · ${res.total_lines} lignes · Mis à jour le ${res.updated_at}`;
+    box.innerHTML = res.lines
+      .map((line) => `<div class="log-line ${classifyLogLine(line)}">${escapeHtml(line)}</div>`)
+      .join("");
+    box.scrollTop = box.scrollHeight;
+  } catch (err) {
+    box.innerHTML = `<div class="log-line log-error">Erreur lecture log : ${escapeHtml(err)}</div>`;
+  }
+}
+
+async function refreshInstanceShots(instanceId) {
+  const grid = document.getElementById("detail-shots-grid");
+  grid.innerHTML = `<div class="muted">Chargement des captures...</div>`;
+  try {
+    state.detailShotsCache = await api().list_instance_screenshots(instanceId);
+    if (!state.detailShotsCache.length) {
+      grid.innerHTML = `<div class="cf-empty-row">Aucune capture d'écran (F2) dans cette instance pour l'instant.</div>`;
+      return;
+    }
+    grid.innerHTML = state.detailShotsCache
+      .map(
+        (s, idx) => `
+        <div class="screenshot-card" onclick="openInstanceShotLightbox(${idx})">
+          <img src="${s.data_url}" alt="${escapeHtml(s.filename)}" />
+          <div class="screenshot-meta">
+            <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(s.filename)}</div>
+            <div class="muted">${s.size_kb} KB</div>
+          </div>
+        </div>`
+      )
+      .join("");
+  } catch {
+    grid.innerHTML = `<div class="muted">Impossible de charger les captures.</div>`;
+  }
+}
+
+window.openInstanceShotLightbox = (idx) => {
+  state.filteredScreenshots = state.detailShotsCache.slice();
+  window.openLightbox(idx);
 };
 
 async function refreshQuickOptions(instanceId) {
@@ -1690,9 +2207,12 @@ window.onBackendEvent = (eventName, payload) => {
   } else if (eventName === "fps_boost_done") {
     document.getElementById("launch-progress-wrap").classList.add("hidden");
     updateGlobalStatus("idle", "Prêt");
+    if (!state.turboActivatedIds) state.turboActivatedIds = new Set();
+    if (payload.instance_id) state.turboActivatedIds.add(payload.instance_id);
     if (payload.instances) state.instances = payload.instances;
     if (payload.settings) state.settings = payload.settings;
     renderAll();
+    updateDetailTurboState();
     const conv = payload.upgraded_to_fabric ? " · converti en Fabric" : "";
     showToast(`Optimisation appliquée (${payload.profile} · ${payload.installed.length} mods FPS${conv}) !`, "success");
   } else if (eventName === "mods_updated") {
@@ -1782,7 +2302,12 @@ function setupEvents() {
 
   // Sidebar & Discord
   document.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.onclick = () => switchTab(btn.dataset.tab);
+    btn.onclick = () => {
+      if (btn.dataset.tab === "instances") {
+        showInstancesGallery();
+      }
+      switchTab(btn.dataset.tab);
+    };
   });
   document.getElementById("btn-join-discord").onclick = () => api().open_discord_invite();
 
@@ -2034,18 +2559,119 @@ function setupEvents() {
     showToast("Instance mise à jour", "success");
   };
 
-  // Unified Instance Manager Modal Sub-tabs
-  document.querySelectorAll("#inst-mgr-tabs .pill-btn").forEach((btn) => {
-    btn.onclick = () => switchInstanceMgrTab(btn.dataset.imtab);
+  // Instances Gallery Toolbar (Search, Filter, Sort, Grid/List)
+  document.getElementById("instances-search").oninput = renderInstances;
+  document.getElementById("instances-loader-filter").onchange = renderInstances;
+  document.getElementById("instances-sort").onchange = renderInstances;
+  document.getElementById("btn-instances-view-grid").onclick = () => {
+    state.instancesView = "grid";
+    document.getElementById("btn-instances-view-grid").classList.add("active");
+    document.getElementById("btn-instances-view-list").classList.remove("active");
+    renderInstances();
+  };
+  document.getElementById("btn-instances-view-list").onclick = () => {
+    state.instancesView = "list";
+    document.getElementById("btn-instances-view-list").classList.add("active");
+    document.getElementById("btn-instances-view-grid").classList.remove("active");
+    renderInstances();
+  };
+
+  // Full-Page Instance Detail Workspace Controls
+  document.getElementById("btn-inst-back").onclick = showInstancesGallery;
+  document.getElementById("detail-inst-cover").onclick = () => {
+    if (state.managedInstanceId) window.openEditInstance(state.managedInstanceId);
+  };
+  document.getElementById("btn-detail-edit").onclick = () => {
+    if (state.managedInstanceId) window.openEditInstance(state.managedInstanceId);
+  };
+  document.getElementById("btn-detail-folder").onclick = () => {
+    if (state.managedInstanceId) window.openInstanceFolder(state.managedInstanceId);
+  };
+  document.getElementById("btn-detail-export").onclick = () => {
+    if (state.managedInstanceId) window.exportInstancePack(state.managedInstanceId);
+  };
+  document.getElementById("btn-detail-shortcut").onclick = () => {
+    if (state.managedInstanceId) window.createShortcut(state.managedInstanceId);
+  };
+  document.getElementById("btn-detail-duplicate").onclick = () => {
+    if (state.managedInstanceId) window.duplicateInstance(state.managedInstanceId);
+  };
+  document.getElementById("btn-detail-delete").onclick = async () => {
+    if (!state.managedInstanceId) return;
+    await window.deleteInstance(state.managedInstanceId);
+    showInstancesGallery();
+  };
+  document.getElementById("btn-detail-play").onclick = () => {
+    if (state.managedInstanceId) window.playSpecificInstance(state.managedInstanceId);
+  };
+  document.getElementById("btn-detail-turbo").onclick = (e) => {
+    const btn = e.currentTarget;
+    btn.classList.remove("is-clicking");
+    void btn.offsetWidth;
+    btn.classList.add("is-clicking");
+    setTimeout(() => btn.classList.remove("is-clicking"), 550);
+    if (state.managedInstanceId) window.openTurboModal(state.managedInstanceId);
+  };
+
+  document.querySelectorAll("#detail-main-tabs .cf-ptab").forEach((btn) => {
+    btn.onclick = () => switchDetailMainTab(btn.dataset.dtab);
   });
-  document.getElementById("btn-im-browse-mods").onclick = async () => {
+  document.querySelectorAll("#detail-content-tabs .cf-stab").forEach((btn) => {
+    btn.onclick = () => switchDetailContentTab(btn.dataset.ctab);
+  });
+
+  const browseModrinthForManaged = async (ptype) => {
     if (state.managedInstanceId) {
       await window.selectInstance(state.managedInstanceId);
     }
-    document.getElementById("modal-instance-mods").classList.add("hidden");
+    state.modrinthType = ptype;
+    document.querySelectorAll("#tab-mods .pill-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.ptype === ptype);
+    });
     switchTab("mods");
     runModrinthSearch();
   };
+  document.getElementById("btn-im-browse-mods").onclick = () => {
+    const map = { resourcepacks: "resourcepack", shaders: "shader" };
+    browseModrinthForManaged(map[state.detailContentTab] || "mod");
+  };
+  document.getElementById("btn-detail-browse-rp").onclick = () => browseModrinthForManaged("resourcepack");
+  document.getElementById("btn-detail-browse-sh").onclick = () => browseModrinthForManaged("shader");
+
+  document.getElementById("detail-mods-search").oninput = renderDetailModsTable;
+  document.getElementById("detail-mods-filter").onchange = renderDetailModsTable;
+  document.getElementById("detail-mods-sort").onchange = renderDetailModsTable;
+  document.getElementById("btn-detail-open-mods").onclick = () => {
+    if (state.managedInstanceId) api().open_folder(`instances/${state.managedInstanceId}/mods`);
+  };
+  document.getElementById("btn-detail-open-dp").onclick = () => {
+    if (state.managedInstanceId) api().open_folder(`instances/${state.managedInstanceId}/datapacks`);
+  };
+  document.getElementById("btn-detail-open-rp").onclick = () => {
+    if (state.managedInstanceId) api().open_folder(`instances/${state.managedInstanceId}/resourcepacks`);
+  };
+  document.getElementById("btn-detail-open-sh").onclick = () => {
+    if (state.managedInstanceId) api().open_folder(`instances/${state.managedInstanceId}/shaderpacks`);
+  };
+  document.getElementById("btn-detail-open-saves").onclick = () => {
+    if (state.managedInstanceId) api().open_folder(`instances/${state.managedInstanceId}/saves`);
+  };
+  document.getElementById("btn-detail-open-backups").onclick = () => {
+    if (state.managedInstanceId) api().open_folder(`instances/${state.managedInstanceId}/backups`);
+  };
+  document.getElementById("btn-detail-refresh-log").onclick = () => {
+    if (state.managedInstanceId) refreshInstanceLogs(state.managedInstanceId);
+  };
+  document.getElementById("btn-detail-open-logs").onclick = () => {
+    if (state.managedInstanceId) api().open_folder(`instances/${state.managedInstanceId}/logs`);
+  };
+  document.getElementById("btn-detail-refresh-shots").onclick = () => {
+    if (state.managedInstanceId) refreshInstanceShots(state.managedInstanceId);
+  };
+  document.getElementById("btn-detail-open-shots").onclick = () => {
+    if (state.managedInstanceId) api().open_folder(`instances/${state.managedInstanceId}/screenshots`);
+  };
+
   document.getElementById("btn-update-mods").onclick = async () => {
     if (!state.managedInstanceId) return;
     document.getElementById("launch-progress-wrap").classList.remove("hidden");
@@ -2119,6 +2745,57 @@ function setupEvents() {
     if (e.key === "Enter") document.getElementById("btn-import-skin-user").click();
   });
   document.getElementById("skins-search").oninput = renderSkins;
+
+  // Skins / K4ZOKU Cosmetic Locker Mode & Controls
+  document.querySelectorAll("#skins-mode-tabs .pill-btn").forEach((btn) => {
+    btn.onclick = () => {
+      state.skinsMode = btn.dataset.smode;
+      document.querySelectorAll("#skins-mode-tabs .pill-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      document.getElementById("skins-wardrobe-pane").classList.toggle("hidden", state.skinsMode !== "wardrobe");
+      document.getElementById("skins-locker-pane").classList.toggle("hidden", state.skinsMode !== "locker");
+      if (state.skinsMode === "locker") renderLocker();
+    };
+  });
+  document.querySelectorAll("#locker-cat-tabs .locker-rail-btn").forEach((btn) => {
+    btn.onclick = () => {
+      state.lockerCategory = btn.dataset.lcat;
+      document.querySelectorAll("#locker-cat-tabs .locker-rail-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderLocker();
+    };
+  });
+  document.getElementById("locker-search").oninput = renderLocker;
+  document.getElementById("locker-rarity-filter").onchange = renderLocker;
+  document.getElementById("btn-locker-only-equipped").onclick = (e) => {
+    state.lockerOnlyEquipped = !state.lockerOnlyEquipped;
+    e.currentTarget.classList.toggle("active", state.lockerOnlyEquipped);
+    renderLocker();
+  };
+  document.querySelectorAll("#locker-color-swatches .locker-swatch").forEach((sw) => {
+    sw.onclick = async () => {
+      state.cosmetics = await api().set_cosmetics_color(sw.dataset.lcolor);
+      syncCosmeticsTo3D();
+      renderLocker();
+    };
+  });
+  document.getElementById("locker-color-input").onchange = async (e) => {
+    state.cosmetics = await api().set_cosmetics_color(e.target.value);
+    syncCosmeticsTo3D();
+    renderLocker();
+  };
+  document.getElementById("btn-locker-clear").onclick = async () => {
+    state.cosmetics = await api().clear_cosmetics();
+    syncCosmeticsTo3D();
+    renderLocker();
+    showToast("Tous les cosmétiques ont été retirés");
+  };
+  document.getElementById("btn-locker-save-preset").onclick = async () => {
+    const input = document.getElementById("locker-preset-name");
+    const name = input.value.trim() || `Tenue K4ZOKU`;
+    state.cosmetics = await api().save_cosmetics_preset(name);
+    input.value = "";
+    renderLocker();
+    showToast(`Preset "${name}" sauvegardé !`, "success");
+  };
 
   // Modrinth
   document.querySelectorAll("#tab-mods .pill-btn").forEach((btn) => {
@@ -2344,6 +3021,7 @@ window.addEventListener("pywebviewready", async () => {
   state.instances = initial.instances;
   state.skins = initial.skins || [];
   state.activeSkin = initial.active_skin || null;
+  state.cosmetics = initial.cosmetics || { catalog: [], equipped: {}, color: "#22c55e", presets: [] };
   state.isLaunching = initial.is_launching;
   state.isGameRunning = initial.is_game_running;
 
@@ -2357,6 +3035,7 @@ window.addEventListener("pywebviewready", async () => {
     autoRotate: true,
     walking: true,
   });
+  syncCosmeticsTo3D();
 
   setupEvents();
   renderAll();

@@ -487,6 +487,106 @@ def test_parse_curseforge_rss_feed() -> None:
     assert "Discover new modpacks" in items[0]["summary"]
 
 
+def test_instance_curseforge_detail_metadata_and_logs(tmp_path: Path) -> None:
+    from backend.skins import _build_fallback_steve_png
+
+    mgr = InstanceManager(tmp_path / "instances")
+    inst_id = "default-vanilla"
+    game_dir = mgr.instance_game_dir(inst_id)
+
+    # Create a real Fabric mod JAR with fabric.mod.json + embedded PNG icon
+    jar_path = game_dir / "mods" / "sodium-fabric-0.6.5.jar"
+    with zipfile.ZipFile(jar_path, "w") as zf:
+        zf.writestr(
+            "fabric.mod.json",
+            json.dumps(
+                {
+                    "id": "sodium",
+                    "name": "Sodium",
+                    "version": "0.6.5+mc1.21.4",
+                    "authors": ["jellysquid3", {"name": "IMS"}],
+                    "environment": "client",
+                    "icon": "assets/sodium/icon.png",
+                    "description": "Modern rendering engine for Minecraft.",
+                }
+            ),
+        )
+        zf.writestr("assets/sodium/icon.png", _build_fallback_steve_png())
+
+    mods = mgr.list_installed_mods(inst_id)
+    assert len(mods) == 1
+    assert mods[0]["display_name"] == "Sodium"
+    assert mods[0]["version"] == "0.6.5+mc1.21.4"
+    assert mods[0]["author"] == "jellysquid3, IMS"
+    assert mods[0]["environment"] == "client"
+    assert mods[0]["icon_data_url"].startswith("data:image/png;base64,")
+
+    # Datapacks, logs (with token redaction), screenshots, and overview counts
+    dp_dir = game_dir / "datapacks"
+    dp_dir.mkdir(exist_ok=True)
+    (dp_dir / "terralith.zip").write_bytes(b"zip")
+    logs_dir = game_dir / "logs"
+    logs_dir.mkdir(exist_ok=True)
+    (logs_dir / "latest.log").write_text(
+        "[INFO] Starting MC\n--accessToken secret12345\n[WARN] Low memory\n",
+        encoding="utf-8",
+    )
+    (game_dir / "screenshots" / "shot1.png").write_bytes(_build_fallback_steve_png())
+
+    ov = mgr.get_instance_overview(inst_id)
+    assert ov["mods_count"] == 1
+    assert ov["datapacks_count"] == 1
+    assert ov["screenshots_count"] == 1
+    assert ov["total_content_count"] == 2
+
+    log_data = mgr.read_instance_latest_log(inst_id)
+    assert log_data["exists"] is True
+    assert any("[REDACTED]" in line for line in log_data["lines"])
+    assert not any("secret12345" in line for line in log_data["lines"])
+
+    shots = mgr.list_instance_screenshots(inst_id)
+    assert len(shots) == 1
+    assert shots[0]["filename"] == "shot1.png"
+
+
+def test_cosmetics_locker_lifecycle(tmp_path: Path) -> None:
+    from backend.cosmetics import CosmeticsLocker
+
+    locker = CosmeticsLocker(tmp_path)
+    st = locker.get_state()
+    assert len(st["catalog"]) >= 20
+    assert len(st["presets"]) >= 2
+
+    # Equip cape + hoodie + change color
+    st = locker.equip("cape_k4zoku_carbon")
+    assert st["equipped"]["cape"] == "cape_k4zoku_carbon"
+    st = locker.equip("outfit_hoodie_kz")
+    assert st["equipped"]["outfit"] == "outfit_hoodie_kz"
+    st = locker.set_color("#38bdf8")
+    assert st["color"] == "#38bdf8"
+
+    # Toggle same item unequips it
+    st = locker.equip("cape_k4zoku_carbon")
+    assert st["equipped"]["cape"] == ""
+
+    # Save & reload preset
+    st = locker.save_preset("Mon Combo PvP")
+    saved_id = st["presets"][0]["id"]
+    locker.clear_all()
+    assert all(v == "" for v in locker.get_state()["equipped"].values())
+
+    reloaded = CosmeticsLocker(tmp_path)
+    applied = reloaded.apply_preset(saved_id)
+    assert applied["equipped"]["outfit"] == "outfit_hoodie_kz"
+    assert applied["color"] == "#38bdf8"
+
+    # Delete preset
+    reloaded.delete_preset(saved_id)
+    assert all(p["id"] != saved_id for p in reloaded.get_state()["presets"])
+
+
+
+
 
 
 

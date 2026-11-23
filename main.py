@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
 import json
 import os
@@ -19,6 +20,7 @@ import webview
 
 from backend.auth import AuthManager
 from backend.config import JVM_PRESETS, ConfigManager, get_system_info
+from backend.cosmetics import CosmeticsLocker
 from backend.discord_rpc import DiscordRPC, update_presence_async
 from backend.instances import InstanceManager
 from backend.java_manager import detect_java_installations, install_temurin_jre
@@ -60,6 +62,7 @@ class LauncherAPI:
         self.instances = InstanceManager(self.config.instances_dir)
         self.auth = AuthManager(self.config)
         self.skins = SkinWardrobe(self.config.root_dir)
+        self.cosmetics = CosmeticsLocker(self.config.root_dir)
         self.game_launcher = GameLauncher(self.config, self.instances, self.auth)
         self.discord = DiscordRPC(self.config.settings.discord_app_id)
         self._window: webview.Window | None = None
@@ -139,6 +142,7 @@ class LauncherAPI:
             "instances": self.instances.list_instances(),
             "skins": self.skins.list_skins(),
             "active_skin": self.skins.get_active_skin(),
+            "cosmetics": self.cosmetics.get_state(),
             "system_info": get_system_info(),
             "jvm_presets": JVM_PRESETS,
             "perf_profiles": {
@@ -410,6 +414,15 @@ class LauncherAPI:
     def save_quick_options(self, instance_id: str, updates: dict[str, str]) -> dict[str, str]:
         return self.instances.write_quick_options(instance_id, updates)
 
+    def get_instance_overview(self, instance_id: str) -> dict[str, Any]:
+        return self.instances.get_instance_overview(instance_id)
+
+    def read_instance_latest_log(self, instance_id: str) -> dict[str, Any]:
+        return self.instances.read_instance_latest_log(instance_id)
+
+    def list_instance_screenshots(self, instance_id: str) -> list[dict[str, Any]]:
+        return self.instances.list_instance_screenshots(instance_id, limit=60)
+
     def list_screenshots(self) -> list[dict[str, Any]]:
         return self.instances.list_all_screenshots(limit=60)
 
@@ -461,6 +474,53 @@ class LauncherAPI:
         res = self.skins.apply_skin(skin_id, account)
         res["skins"] = self.skins.list_skins()
         return res
+
+    def save_composited_skin(
+        self,
+        data_url: str,
+        name: str = "Skin K4ZOKU",
+        variant: str = "classic",
+        apply_now: bool = True,
+    ) -> dict[str, Any]:
+        if not data_url.startswith("data:image/png;base64,"):
+            raise ValueError("Format PNG base64 invalide.")
+        raw = base64.b64decode(data_url.split(",", 1)[1])
+        entry = self.skins.add_skin_from_bytes(raw, name=name, variant=variant)
+        uploaded = False
+        if apply_now:
+            account = self.auth.ensure_valid_account(self.config.get_active_account())
+            applied = self.skins.apply_skin(entry["id"], account)
+            uploaded = bool(applied.get("uploaded_to_mojang"))
+        return {
+            "skin": entry,
+            "skins": self.skins.list_skins(),
+            "uploaded_to_mojang": uploaded,
+        }
+
+    # --- K4ZOKU Cosmetic Locker ---
+    def get_cosmetics(self) -> dict[str, Any]:
+        return self.cosmetics.get_state()
+
+    def equip_cosmetic(self, item_id: str) -> dict[str, Any]:
+        return self.cosmetics.equip(item_id)
+
+    def unequip_cosmetic_slot(self, slot: str) -> dict[str, Any]:
+        return self.cosmetics.unequip_slot(slot)
+
+    def clear_cosmetics(self) -> dict[str, Any]:
+        return self.cosmetics.clear_all()
+
+    def set_cosmetics_color(self, hex_color: str) -> dict[str, Any]:
+        return self.cosmetics.set_color(hex_color)
+
+    def save_cosmetics_preset(self, name: str) -> dict[str, Any]:
+        return self.cosmetics.save_preset(name)
+
+    def apply_cosmetics_preset(self, preset_id: str) -> dict[str, Any]:
+        return self.cosmetics.apply_preset(preset_id)
+
+    def delete_cosmetics_preset(self, preset_id: str) -> dict[str, Any]:
+        return self.cosmetics.delete_preset(preset_id)
 
     # --- Modrinth, Turbo Optimizer & Modpacks ---
     def search_modrinth(
