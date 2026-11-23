@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.mojang_api import create_http_session
+from backend.nbt import read_world_cheats, write_world_cheats
 from backend.optimizer import merge_minecraft_options
 from backend.security import is_safe_filename, redact_sensitive_text, scan_mod_jar
 
@@ -481,6 +482,22 @@ class InstanceManager:
             shutil.rmtree(world_dir, ignore_errors=True)
             return True
         return False
+
+    def get_world_cheats(self, instance_id: str, world_folder: str) -> dict[str, Any]:
+        if not is_safe_filename(world_folder):
+            raise ValueError("Nom de monde invalide.")
+        world_dir = self.instance_game_dir(instance_id) / "saves" / world_folder
+        if not world_dir.exists():
+            raise FileNotFoundError(f"Monde introuvable : {world_folder}")
+        return read_world_cheats(world_dir)
+
+    def save_world_cheats(self, instance_id: str, world_folder: str, updates: dict[str, Any]) -> dict[str, Any]:
+        if not is_safe_filename(world_folder):
+            raise ValueError("Nom de monde invalide.")
+        world_dir = self.instance_game_dir(instance_id) / "saves" / world_folder
+        if not world_dir.exists():
+            raise FileNotFoundError(f"Monde introuvable : {world_folder}")
+        return write_world_cheats(world_dir, updates)
 
     # --- Resource Packs, Shader Packs & Data Packs ---
     @staticmethod

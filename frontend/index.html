@@ -1383,6 +1383,68 @@
     </div>
   </div>
 
+  <!-- MODAL: SINGLEPLAYER WORLD CHEATS (LEVEL.DAT NBT) -->
+  <div class="modal-backdrop hidden" id="modal-world-cheats">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3 id="wc-modal-title">Cheats Solo</h3>
+          <div class="muted">Uniquement pour tes mondes Solo (édite level.dat avec sauvegarde automatique .bak — quitte le monde avant d'appliquer).</div>
+        </div>
+        <button class="win-btn" data-close-modal="modal-world-cheats">&#x2715;</button>
+      </div>
+      <input type="hidden" id="wc-instance-id" />
+      <input type="hidden" id="wc-world-folder" />
+
+      <div class="form-row">
+        <div class="form-group">
+          <label>Mode de jeu par défaut</label>
+          <select id="wc-gametype" class="glass-select">
+            <option value="0">Survie (0)</option>
+            <option value="1">Créatif (1)</option>
+            <option value="2">Aventure (2)</option>
+            <option value="3">Spectateur (3)</option>
+          </select>
+        </div>
+        <div class="form-group" style="justify-content:flex-end;">
+          <div class="toggle-row" style="padding:8px 0;">
+            <div>
+              <strong>Commandes (/gamemode, /give, /tp)</strong>
+              <div class="muted">Débloque les commandes sur ce monde solo</div>
+            </div>
+            <input type="checkbox" class="switch" id="wc-allow-commands" />
+          </div>
+        </div>
+      </div>
+
+      <div class="qopt-section-label" style="margin-top:8px;">Règles du monde Solo (GameRules)</div>
+      <div class="form-row">
+        <label class="inline-check"><input type="checkbox" id="wc-keep-inv" /> KeepInventory (garder le stuff)</label>
+        <label class="inline-check"><input type="checkbox" id="wc-mob-grief" /> MobGriefing (Creepers cassent)</label>
+      </div>
+      <div class="form-row" style="margin-top:6px;">
+        <label class="inline-check"><input type="checkbox" id="wc-daylight" /> Cycle Jour / Nuit</label>
+        <label class="inline-check"><input type="checkbox" id="wc-weather" /> Cycle Météo</label>
+        <label class="inline-check"><input type="checkbox" id="wc-fire" /> Propagation du feu</label>
+      </div>
+
+      <div class="qopt-section-label" style="margin-top:14px;">Actions rapides sur le monde</div>
+      <div class="btn-row">
+        <button type="button" class="ghost-btn" id="btn-wc-day">Mettre le Jour</button>
+        <button type="button" class="ghost-btn" id="btn-wc-night">Mettre la Nuit</button>
+        <button type="button" class="ghost-btn" id="btn-wc-clear-weather">Temps Clair</button>
+        <button type="button" class="ghost-btn" id="btn-wc-heal">Soigner (20❤ + Faim)</button>
+        <button type="button" class="ghost-btn" id="btn-wc-xp">+30 Niveaux XP</button>
+      </div>
+      <div class="muted" id="wc-player-stats" style="margin-top:8px;"></div>
+
+      <div class="modal-actions">
+        <button class="ghost-btn" data-close-modal="modal-world-cheats">Fermer</button>
+        <button class="primary-btn" id="btn-save-world-cheats">Appliquer sur le monde Solo</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: KZ TURBO FPS OPTIMIZER (CLEAN VERTICAL LAYOUT) -->
   <div class="modal-backdrop hidden" id="modal-turbo">
     <div class="modal-card modal-wide">

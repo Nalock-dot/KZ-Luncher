@@ -623,6 +623,82 @@ def test_user_profile_local_images_and_persistence(tmp_path: Path) -> None:
     assert cleared["avatar_data_url"] == ""
 
 
+def test_singleplayer_world_cheats_nbt_editor(tmp_path: Path) -> None:
+    from backend.nbt import (
+        TAG_BYTE,
+        TAG_COMPOUND,
+        TAG_FLOAT,
+        TAG_INT,
+        TAG_LONG,
+        TAG_STRING,
+        _NbtTag,
+        save_nbt_file,
+    )
+
+    mgr = InstanceManager(tmp_path / "instances")
+    world_dir = mgr.instance_game_dir("default-vanilla") / "saves" / "MaSurvie"
+    world_dir.mkdir(parents=True, exist_ok=True)
+
+    # Create a minimal valid GZip NBT level.dat
+    root = _NbtTag(
+        TAG_COMPOUND,
+        {
+            "Data": _NbtTag(
+                TAG_COMPOUND,
+                {
+                    "LevelName": _NbtTag(TAG_STRING, "MaSurvie"),
+                    "allowCommands": _NbtTag(TAG_BYTE, 0),
+                    "GameType": _NbtTag(TAG_INT, 0),
+                    "DayTime": _NbtTag(TAG_LONG, 18000),
+                    "raining": _NbtTag(TAG_BYTE, 1),
+                    "thundering": _NbtTag(TAG_BYTE, 1),
+                    "GameRules": _NbtTag(TAG_COMPOUND, {"keepInventory": _NbtTag(TAG_STRING, "false")}),
+                    "Player": _NbtTag(
+                        TAG_COMPOUND,
+                        {
+                            "Health": _NbtTag(TAG_FLOAT, 4.0),
+                            "foodLevel": _NbtTag(TAG_INT, 6),
+                            "XpLevel": _NbtTag(TAG_INT, 5),
+                        },
+                    ),
+                },
+            )
+        },
+    )
+    save_nbt_file(world_dir / "level.dat", "", root)
+
+    initial = mgr.get_world_cheats("default-vanilla", "MaSurvie")
+    assert initial["allow_commands"] is False
+    assert initial["keep_inventory"] is False
+    assert initial["player_health"] == 4.0
+
+    updated = mgr.save_world_cheats(
+        "default-vanilla",
+        "MaSurvie",
+        {
+            "allow_commands": True,
+            "game_type": 1,
+            "keep_inventory": True,
+            "mob_griefing": False,
+            "day_time": 1000,
+            "clear_weather": True,
+            "heal_player": True,
+            "add_xp_levels": 30,
+        },
+    )
+    assert (world_dir / "level.dat.bak").exists()
+    assert updated["allow_commands"] is True
+    assert updated["game_type"] == 1
+    assert updated["keep_inventory"] is True
+    assert updated["mob_griefing"] is False
+    assert updated["day_time"] == 1000
+    assert updated["raining"] is False
+    assert updated["player_health"] == 20.0
+    assert updated["player_food"] == 20
+    assert updated["player_xp_level"] == 35
+
+
+
 
 
 

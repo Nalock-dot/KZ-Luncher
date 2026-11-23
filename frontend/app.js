@@ -1873,6 +1873,7 @@ async function refreshInstanceWorlds(instanceId) {
           </div>
         </div>
         <div class="btn-row">
+          <button class="ghost-btn" onclick="openWorldCheats('${jsArg(instanceId)}', '${jsArg(w.folder)}')">Cheats Solo</button>
           <button class="primary-btn" style="height:28px;padding:0 10px;" onclick="backupWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')">Backup .zip</button>
           <button class="ghost-btn" onclick="openWorldFolder('${jsArg(w.path)}')">Dossier</button>
           <button class="cf-trash-btn" onclick="deleteWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')" title="Supprimer le monde">
@@ -1900,6 +1901,35 @@ window.deleteWorld = async (instanceId, folder) => {
   await refreshInstanceWorlds(instanceId);
   refreshInstanceOverview(instanceId);
   showToast(`Monde supprimé : ${folder}`);
+};
+
+function populateWorldCheatsModal(data) {
+  document.getElementById("wc-gametype").value = String(data.game_type ?? 0);
+  document.getElementById("wc-allow-commands").checked = Boolean(data.allow_commands);
+  document.getElementById("wc-keep-inv").checked = Boolean(data.keep_inventory);
+  document.getElementById("wc-mob-grief").checked = data.mob_griefing !== false;
+  document.getElementById("wc-daylight").checked = data.daylight_cycle !== false;
+  document.getElementById("wc-weather").checked = data.weather_cycle !== false;
+  document.getElementById("wc-fire").checked = data.fire_tick !== false;
+  const stats = document.getElementById("wc-player-stats");
+  if (stats) {
+    stats.textContent = data.has_player
+      ? `Joueur Solo : ${data.player_health}❤ · Faim ${data.player_food}/20 · Niveau XP ${data.player_xp_level}`
+      : "Les stats joueur seront disponibles après ta première connexion au monde.";
+  }
+}
+
+window.openWorldCheats = async (instanceId, folder) => {
+  try {
+    const data = await api().get_world_cheats(instanceId, folder);
+    document.getElementById("wc-instance-id").value = instanceId;
+    document.getElementById("wc-world-folder").value = folder;
+    document.getElementById("wc-modal-title").textContent = `Cheats Solo — ${data.world_name || folder}`;
+    populateWorldCheatsModal(data);
+    document.getElementById("modal-world-cheats").classList.remove("hidden");
+  } catch (err) {
+    showToast(`Erreur lecture monde : ${err}`, "error");
+  }
 };
 
 async function refreshInstancePacks(instanceId) {
@@ -2814,6 +2844,38 @@ function setupEvents() {
     });
     showToast("options.txt sauvegardé !", "success");
   };
+
+  // Singleplayer World Cheats Modal (level.dat NBT)
+  const applyWorldCheatAction = async (extraUpdates, toastMsg) => {
+    const instId = document.getElementById("wc-instance-id").value;
+    const folder = document.getElementById("wc-world-folder").value;
+    if (!instId || !folder) return;
+    try {
+      const updated = await api().save_world_cheats(instId, folder, extraUpdates);
+      populateWorldCheatsModal(updated);
+      showToast(toastMsg, "success");
+    } catch (err) {
+      showToast(`Erreur : ${err}`, "error");
+    }
+  };
+  document.getElementById("btn-wc-day").onclick = () => applyWorldCheatAction({ day_time: 1000 }, "Heure réglée sur le Jour !");
+  document.getElementById("btn-wc-night").onclick = () => applyWorldCheatAction({ day_time: 13000 }, "Heure réglée sur la Nuit !");
+  document.getElementById("btn-wc-clear-weather").onclick = () => applyWorldCheatAction({ clear_weather: true }, "Météo remise au clair !");
+  document.getElementById("btn-wc-heal").onclick = () => applyWorldCheatAction({ heal_player: true }, "Joueur soigné (20❤ + Faim) !");
+  document.getElementById("btn-wc-xp").onclick = () => applyWorldCheatAction({ add_xp_levels: 30 }, "+30 niveaux d'XP ajoutés !");
+  document.getElementById("btn-save-world-cheats").onclick = () =>
+    applyWorldCheatAction(
+      {
+        game_type: Number(document.getElementById("wc-gametype").value),
+        allow_commands: document.getElementById("wc-allow-commands").checked,
+        keep_inventory: document.getElementById("wc-keep-inv").checked,
+        mob_griefing: document.getElementById("wc-mob-grief").checked,
+        daylight_cycle: document.getElementById("wc-daylight").checked,
+        weather_cycle: document.getElementById("wc-weather").checked,
+        fire_tick: document.getElementById("wc-fire").checked,
+      },
+      "Cheats Solo appliqués sur le monde !"
+    );
 
   // Skins Wardrobe import
   document.getElementById("btn-import-skin-file").onclick = async () => {

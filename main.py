@@ -404,6 +404,12 @@ class LauncherAPI:
         self.instances.delete_world(instance_id, world_folder)
         return self.instances.list_worlds(instance_id)
 
+    def get_world_cheats(self, instance_id: str, world_folder: str) -> dict[str, Any]:
+        return self.instances.get_world_cheats(instance_id, world_folder)
+
+    def save_world_cheats(self, instance_id: str, world_folder: str, updates: dict[str, Any]) -> dict[str, Any]:
+        return self.instances.save_world_cheats(instance_id, world_folder, updates)
+
     def list_packs(self, instance_id: str, kind: str = "resourcepacks") -> list[dict[str, Any]]:
         return self.instances.list_packs(instance_id, kind)
 
