@@ -1,18 +1,18 @@
 :root,
 [data-theme="aurora"] {
-  --bg-base: #0c0d10;
-  --bg-chrome: #111318;
-  --bg-surface: #16181f;
-  --bg-surface-hover: #1c1f28;
-  --bg-input: #0e1015;
-  --border: #232630;
-  --border-strong: #323746;
-  --text-main: #f3f4f6;
-  --text-secondary: #a1a7b5;
-  --text-muted: #6e7585;
+  --bg-base: #0a0d0c;
+  --bg-chrome: #0f1412;
+  --bg-surface: #141a17;
+  --bg-surface-hover: #1a231e;
+  --bg-input: #0c100e;
+  --border: #202b26;
+  --border-strong: #2e3f37;
+  --text-main: #f3f7f4;
+  --text-secondary: #9fb0a6;
+  --text-muted: #697a70;
   --accent: #22c55e;
   --accent-hover: #16a34a;
-  --accent-soft: rgba(34, 197, 94, 0.12);
+  --accent-soft: rgba(34, 197, 94, 0.13);
   --accent-fg: #05140a;
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.12);
@@ -22,32 +22,88 @@
   --radius-lg: 10px;
 }
 
+/* Crimson — Cyber Red / Obsidienne & Braises */
 [data-theme="crimson"] {
+  --bg-base: #0f0a0c;
+  --bg-chrome: #160e12;
+  --bg-surface: #1d1318;
+  --bg-surface-hover: #271920;
+  --bg-input: #110b0e;
+  --border: #35202a;
+  --border-strong: #4d2d3c;
+  --text-main: #fbf4f6;
+  --text-secondary: #c4a4b0;
+  --text-muted: #8a6a76;
   --accent: #e11d48;
   --accent-hover: #be123c;
-  --accent-soft: rgba(225, 29, 72, 0.14);
+  --accent-soft: rgba(225, 29, 72, 0.16);
   --accent-fg: #ffffff;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 8px;
 }
 
+/* Cobalt (emerald key) — Bleu Abyssal & Cyan Électrique */
 [data-theme="emerald"] {
+  --bg-base: #090d16;
+  --bg-chrome: #0e1422;
+  --bg-surface: #131b2e;
+  --bg-surface-hover: #1a253e;
+  --bg-input: #0b101b;
+  --border: #21304d;
+  --border-strong: #314770;
+  --text-main: #f1f6ff;
+  --text-secondary: #9eb2d4;
+  --text-muted: #687b9e;
   --accent: #3b82f6;
   --accent-hover: #2563eb;
-  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-soft: rgba(59, 130, 246, 0.16);
   --accent-fg: #ffffff;
+  --radius-sm: 8px;
+  --radius: 10px;
+  --radius-lg: 13px;
 }
 
+/* Amber (nebula key) — Forge Dorée & Basalte Chaud */
 [data-theme="nebula"] {
+  --bg-base: #100d09;
+  --bg-chrome: #17120c;
+  --bg-surface: #1f1911;
+  --bg-surface-hover: #2a2217;
+  --bg-input: #120e09;
+  --border: #382c1d;
+  --border-strong: #524029;
+  --text-main: #fcf8f0;
+  --text-secondary: #c8b89d;
+  --text-muted: #8d7d64;
   --accent: #f59e0b;
   --accent-hover: #d97706;
   --accent-fg: #140d02;
-  --accent-soft: rgba(245, 158, 11, 0.14);
+  --accent-soft: rgba(245, 158, 11, 0.16);
+  --radius-sm: 7px;
+  --radius: 10px;
+  --radius-lg: 12px;
 }
 
+/* Monochrome (frost key) — Titane & Glace Minimaliste */
 [data-theme="frost"] {
+  --bg-base: #0b0c0e;
+  --bg-chrome: #111317;
+  --bg-surface: #17191f;
+  --bg-surface-hover: #1f222a;
+  --bg-input: #0d0e11;
+  --border: #2a2e38;
+  --border-strong: #404654;
+  --text-main: #fafafa;
+  --text-secondary: #b4b9c4;
+  --text-muted: #767c8a;
   --accent: #e4e4e7;
   --accent-hover: #ffffff;
   --accent-fg: #09090b;
-  --accent-soft: rgba(228, 228, 231, 0.12);
+  --accent-soft: rgba(228, 228, 231, 0.13);
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 8px;
 }
 
 /* Secret Cozy Pastel Theme (unlocked via code 'MONA') */
@@ -70,6 +126,65 @@
   --radius: 14px;
   --radius-lg: 18px;
 }
+
+/* Theme-specific Hero Card patterns & Brand Tag accents */
+[data-theme="aurora"] .hero-card {
+  background-image:
+    linear-gradient(to right, rgba(34, 197, 94, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(34, 197, 94, 0.045) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+[data-theme="crimson"] .hero-card {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(225, 29, 72, 0.055) 0px,
+    rgba(225, 29, 72, 0.055) 2px,
+    transparent 2px,
+    transparent 16px
+  );
+  background-size: 23px 23px;
+}
+[data-theme="crimson"] .brand-tag {
+  background: rgba(251, 113, 133, 0.16);
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.35);
+}
+
+[data-theme="emerald"] .hero-card {
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(56, 189, 248, 0.15) 1.3px, transparent 0),
+    linear-gradient(to right, rgba(59, 130, 246, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(59, 130, 246, 0.04) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+[data-theme="emerald"] .brand-tag {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+[data-theme="nebula"] .hero-card {
+  background-image:
+    linear-gradient(45deg, rgba(245, 158, 11, 0.045) 1px, transparent 1px),
+    linear-gradient(-45deg, rgba(245, 158, 11, 0.045) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+[data-theme="nebula"] .brand-tag {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.38);
+}
+
+[data-theme="frost"] .hero-card {
+  background-image: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.09) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+[data-theme="frost"] .brand-tag {
+  background: rgba(228, 228, 231, 0.12);
+  color: #f4f4f5;
+  border-color: rgba(228, 228, 231, 0.3);
+}
+
 [data-theme="cozy"] .hero-card {
   background-image:
     radial-gradient(circle at 18px 18px, rgba(249, 168, 212, 0.14) 2px, transparent 0),
@@ -2927,6 +3042,63 @@ input[type="range"] {
 .kz-voxel:nth-child(12) { left: 85%; width: 6px;  height: 6px;  --v-dx: -18px; --v-op: 0.40; animation-duration: 13s; animation-delay: -10s; }
 .kz-voxel:nth-child(13) { left: 91%; width: 8px;  height: 8px;  --v-dx: 15px;  --v-op: 0.34; animation-duration: 18s; animation-delay: -1s; }
 .kz-voxel:nth-child(14) { left: 96%; width: 5px;  height: 5px;  --v-dx: -14px; --v-op: 0.44; animation-duration: 11s; animation-delay: -8s; }
+
+/* Theme-specific Animated Background Variants (Glows & Particle Shapes) */
+[data-theme="aurora"] .kz-bg-glow-2 {
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.16) 0%, transparent 68%);
+}
+[data-theme="aurora"] .kz-voxel:nth-child(even) {
+  background: rgba(52, 211, 153, 0.28);
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+[data-theme="crimson"] .kz-bg-glow-2 {
+  background: radial-gradient(circle, rgba(249, 115, 22, 0.16) 0%, transparent 68%);
+}
+[data-theme="crimson"] .kz-voxel {
+  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+  border-radius: 0;
+}
+[data-theme="crimson"] .kz-voxel:nth-child(even) {
+  background: rgba(251, 146, 60, 0.34);
+  border-color: rgba(251, 146, 60, 0.65);
+  box-shadow: 0 0 12px rgba(249, 115, 22, 0.3);
+}
+
+[data-theme="emerald"] .kz-bg-glow-2 {
+  background: radial-gradient(circle, rgba(6, 182, 212, 0.18) 0%, transparent 68%);
+}
+[data-theme="emerald"] .kz-voxel {
+  border-radius: 3px;
+}
+[data-theme="emerald"] .kz-voxel:nth-child(even) {
+  background: rgba(56, 189, 248, 0.32);
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.3);
+}
+
+[data-theme="nebula"] .kz-bg-glow-2 {
+  background: radial-gradient(circle, rgba(234, 88, 12, 0.17) 0%, transparent 68%);
+}
+[data-theme="nebula"] .kz-voxel {
+  border-radius: 99px;
+  height: 4px !important;
+}
+[data-theme="nebula"] .kz-voxel:nth-child(even) {
+  background: rgba(251, 191, 36, 0.42);
+  border-color: rgba(253, 224, 71, 0.7);
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
+}
+
+[data-theme="frost"] .kz-bg-glow-2 {
+  background: radial-gradient(circle, rgba(203, 213, 225, 0.12) 0%, transparent 68%);
+}
+[data-theme="frost"] .kz-voxel {
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.5);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.22);
+}
 
 /* Cozy Theme Pastel Animated Background Variant */
 [data-theme="cozy"] .kz-bg-glow-2 {

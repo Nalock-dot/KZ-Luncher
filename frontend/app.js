@@ -341,10 +341,21 @@ function switchTab(tabId) {
   }
 }
 
+const THEME_TAG_LABELS = {
+  aurora: "v2.0 · CARBON",
+  crimson: "v2.0 · CRIMSON",
+  emerald: "v2.0 · COBALT",
+  nebula: "v2.0 · AMBER",
+  frost: "v2.0 · MONO",
+  cozy: "v2.0 · COZY",
+};
+
 function applyTheme(theme, persist = false) {
   const chosen = theme || "aurora";
   document.documentElement.setAttribute("data-theme", chosen);
   state.settings.theme = chosen;
+  const tag = document.querySelector(".brand-tag");
+  if (tag) tag.textContent = THEME_TAG_LABELS[chosen] || "v2.0";
   const cozyUnlocked = Boolean(state.settings.cozy_unlocked || chosen === "cozy");
   document.getElementById("dot-theme-cozy").classList.toggle("hidden", !cozyUnlocked);
   document.getElementById("card-theme-cozy").classList.toggle("hidden", !cozyUnlocked);
