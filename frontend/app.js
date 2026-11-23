@@ -613,8 +613,15 @@ function renderInstances() {
         </div>
         <div class="btn-row" onclick="event.stopPropagation()">
           <button class="primary-btn" onclick="playSpecificInstance('${jsArg(inst.id)}')">&#x25B6; Jouer</button>
-          <button class="ghost-btn" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">Ouvrir</button>
-          <button class="ghost-btn" onclick="openTurboModal('${jsArg(inst.id)}')">FPS</button>
+          <button class="ghost-btn" onclick="openTurboModal('${jsArg(inst.id)}')" title="Optimiser FPS (KZ Turbo)">FPS</button>
+          <button class="ghost-btn" onclick="openEditInstance('${jsArg(inst.id)}')" title="Modifier & Logo">Logo</button>
+          <button class="ghost-btn" onclick="openInstanceFolder('${jsArg(inst.id)}')" title="Ouvrir le dossier">Dossier</button>
+          <button class="ghost-btn" onclick="duplicateInstance('${jsArg(inst.id)}')" title="Dupliquer">Dupliquer</button>
+          ${
+            state.instances.length > 1
+              ? `<button class="danger-btn" onclick="deleteInstance('${jsArg(inst.id)}')" title="Supprimer">✕</button>`
+              : ""
+          }
         </div>
       </div>`
       )
@@ -631,9 +638,9 @@ function renderInstances() {
             <span class="cf-pill-badge">${escapeHtml(inst.mc_version)}</span>
           </div>
           ${inst.id === activeId ? `<span class="cf-active-pill">ACTIVE</span>` : ""}
-          <div class="cf-card-hover" onclick="event.stopPropagation()">
-            <button class="primary-btn cf-hover-play" onclick="playSpecificInstance('${jsArg(inst.id)}')">&#x25B6; Jouer</button>
-            <button class="ghost-btn cf-hover-open" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">Ouvrir</button>
+          <div class="cf-card-hover">
+            <button class="primary-btn cf-hover-play" onclick="event.stopPropagation(); playSpecificInstance('${jsArg(inst.id)}')">&#x25B6; Jouer</button>
+            <button class="ghost-btn cf-hover-open" onclick="event.stopPropagation(); openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">Détails</button>
           </div>
         </div>
         <div class="cf-card-foot">
@@ -641,23 +648,33 @@ function renderInstances() {
             <div class="cf-card-name" title="${escapeHtml(inst.name)}">${escapeHtml(inst.name)}</div>
             <div class="cf-card-sub">${inst.mods_count || 0} mod(s) · ${formatPlaytime(inst.playtime_seconds)}</div>
           </div>
-          <div class="instance-menu-wrap" onclick="event.stopPropagation()">
-            <button class="ghost-btn cf-more-btn" onclick="toggleInstanceMenu(event, '${jsArg(inst.id)}')" title="Plus d'actions">&#x22EE;</button>
-            <div class="instance-dropdown hidden" id="inst-menu-${escapeHtml(inst.id)}">
-              <button onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">Gérer l'instance</button>
-              <button onclick="openEditInstance('${jsArg(inst.id)}')">Modifier &amp; Logo</button>
-              <button onclick="openTurboModal('${jsArg(inst.id)}')">Optimiser FPS (Turbo)</button>
-              <button onclick="exportInstancePack('${jsArg(inst.id)}')">Exporter (.mrpack)</button>
-              <button onclick="createShortcut('${jsArg(inst.id)}')">Raccourci Bureau</button>
-              <button onclick="duplicateInstance('${jsArg(inst.id)}')">Dupliquer</button>
-              <button onclick="openInstanceFolder('${jsArg(inst.id)}')">Ouvrir le dossier</button>
-              ${
-                state.instances.length > 1
-                  ? `<button class="drop-danger" onclick="deleteInstance('${jsArg(inst.id)}')">Supprimer</button>`
-                  : ""
-              }
-            </div>
-          </div>
+        </div>
+        <div class="cf-card-actions" onclick="event.stopPropagation()">
+          <button class="cf-act-btn" onclick="openEditInstance('${jsArg(inst.id)}')" title="Modifier & Logo">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          </button>
+          <button class="cf-act-btn" onclick="openTurboModal('${jsArg(inst.id)}')" title="Optimiser FPS (KZ Turbo)">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+          </button>
+          <button class="cf-act-btn" onclick="openInstanceFolder('${jsArg(inst.id)}')" title="Ouvrir le dossier">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+          </button>
+          <button class="cf-act-btn" onclick="exportInstancePack('${jsArg(inst.id)}')" title="Exporter (.mrpack)">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </button>
+          <button class="cf-act-btn" onclick="createShortcut('${jsArg(inst.id)}')" title="Raccourci Bureau">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </button>
+          <button class="cf-act-btn" onclick="duplicateInstance('${jsArg(inst.id)}')" title="Dupliquer">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </button>
+          ${
+            state.instances.length > 1
+              ? `<button class="cf-act-btn cf-act-danger" onclick="deleteInstance('${jsArg(inst.id)}')" title="Supprimer">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                </button>`
+              : ""
+          }
         </div>
       </article>`
       )

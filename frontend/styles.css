@@ -2910,11 +2910,44 @@ input[type="range"] {
   background: rgba(18, 20, 27, 0.9);
 }
 .cf-card-foot {
-  padding: 11px 12px;
+  padding: 10px 12px 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.cf-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 10px 9px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-chrome) 55%, transparent);
+  border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
+}
+.cf-act-btn {
+  flex: 1;
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+}
+.cf-act-btn:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border);
+  color: var(--text-main);
+  transform: translateY(-1px);
+}
+.cf-act-btn.cf-act-danger:hover {
+  background: var(--danger-soft);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
 }
 .cf-card-meta {
   min-width: 0;
