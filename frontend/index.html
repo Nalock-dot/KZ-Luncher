@@ -1389,9 +1389,13 @@
       <div class="modal-header">
         <div>
           <h3 id="wc-modal-title">Commandes Solo</h3>
-          <div class="muted">Uniquement pour tes mondes Solo (édite level.dat avec sauvegarde automatique .bak — quitte le monde avant d'appliquer).</div>
+          <div class="muted">Édite level.dat avant d'entrer dans le monde (sauvegarde .bak automatique). En jeu, utilise le chat (T) une fois les commandes activées.</div>
         </div>
         <button class="win-btn" data-close-modal="modal-world-cheats">&#x2715;</button>
+      </div>
+      <div id="wc-lock-banner" class="muted" style="margin:6px 0 12px;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <span id="wc-lock-text">Vérification du monde...</span>
+        <button type="button" class="ghost-btn" id="btn-wc-refresh" style="padding:5px 10px;font-size:12px;">Actualiser</button>
       </div>
       <input type="hidden" id="wc-instance-id" />
       <input type="hidden" id="wc-world-folder" />

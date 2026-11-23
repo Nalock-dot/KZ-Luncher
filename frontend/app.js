@@ -1903,14 +1903,31 @@ window.deleteWorld = async (instanceId, folder) => {
   showToast(`Monde supprimé : ${folder}`);
 };
 
-function populateWorldCheatsModal(data) {
-  document.getElementById("wc-gametype").value = String(data.game_type ?? 0);
-  document.getElementById("wc-allow-commands").checked = Boolean(data.allow_commands);
-  document.getElementById("wc-keep-inv").checked = Boolean(data.keep_inventory);
-  document.getElementById("wc-mob-grief").checked = data.mob_griefing !== false;
-  document.getElementById("wc-daylight").checked = data.daylight_cycle !== false;
-  document.getElementById("wc-weather").checked = data.weather_cycle !== false;
-  document.getElementById("wc-fire").checked = data.fire_tick !== false;
+function populateWorldCheatsModal(data, { preserveForm = false } = {}) {
+  if (!preserveForm) {
+    document.getElementById("wc-gametype").value = String(data.game_type ?? 0);
+    document.getElementById("wc-allow-commands").checked = Boolean(data.allow_commands);
+    document.getElementById("wc-keep-inv").checked = Boolean(data.keep_inventory);
+    document.getElementById("wc-mob-grief").checked = data.mob_griefing !== false;
+    document.getElementById("wc-daylight").checked = data.daylight_cycle !== false;
+    document.getElementById("wc-weather").checked = data.weather_cycle !== false;
+    document.getElementById("wc-fire").checked = data.fire_tick !== false;
+  }
+  const locked = Boolean(data.world_locked);
+  const banner = document.getElementById("wc-lock-banner");
+  const lockText = document.getElementById("wc-lock-text");
+  if (banner && lockText) {
+    banner.style.borderColor = locked ? "rgba(255, 86, 86, 0.45)" : "rgba(67, 181, 129, 0.35)";
+    banner.style.background = locked ? "rgba(255, 86, 86, 0.12)" : "rgba(67, 181, 129, 0.08)";
+    lockText.style.color = locked ? "#ffb4b4" : "#b8f3d4";
+    lockText.textContent = locked
+      ? "Monde actuellement ouvert dans Minecraft ! Quitte ce monde (menu Solo), clique sur Actualiser, puis applique les commandes."
+      : "Monde fermé — prêt à modifier level.dat (entre ensuite dans le monde pour voir l'effet).";
+  }
+  for (const id of ["btn-wc-day", "btn-wc-night", "btn-wc-clear-weather", "btn-wc-heal", "btn-wc-xp", "btn-save-world-cheats"]) {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = locked;
+  }
   const stats = document.getElementById("wc-player-stats");
   if (stats) {
     stats.textContent = data.has_player
@@ -2846,23 +2863,34 @@ function setupEvents() {
   };
 
   // Singleplayer World Cheats Modal (level.dat NBT)
-  const applyWorldCheatAction = async (extraUpdates, toastMsg) => {
+  const applyWorldCheatAction = async (extraUpdates, toastMsg, { preserveForm = false } = {}) => {
     const instId = document.getElementById("wc-instance-id").value;
     const folder = document.getElementById("wc-world-folder").value;
     if (!instId || !folder) return;
     try {
       const updated = await api().save_world_cheats(instId, folder, extraUpdates);
-      populateWorldCheatsModal(updated);
+      populateWorldCheatsModal(updated, { preserveForm });
       showToast(toastMsg, "success");
     } catch (err) {
       showToast(`Erreur : ${err}`, "error");
     }
   };
-  document.getElementById("btn-wc-day").onclick = () => applyWorldCheatAction({ day_time: 1000 }, "Heure réglée sur le Jour !");
-  document.getElementById("btn-wc-night").onclick = () => applyWorldCheatAction({ day_time: 13000 }, "Heure réglée sur la Nuit !");
-  document.getElementById("btn-wc-clear-weather").onclick = () => applyWorldCheatAction({ clear_weather: true }, "Météo remise au clair !");
-  document.getElementById("btn-wc-heal").onclick = () => applyWorldCheatAction({ heal_player: true }, "Joueur soigné (20❤ + Faim) !");
-  document.getElementById("btn-wc-xp").onclick = () => applyWorldCheatAction({ add_xp_levels: 30 }, "+30 niveaux d'XP ajoutés !");
+  document.getElementById("btn-wc-refresh").onclick = async () => {
+    const instId = document.getElementById("wc-instance-id").value;
+    const folder = document.getElementById("wc-world-folder").value;
+    if (!instId || !folder) return;
+    try {
+      const data = await api().get_world_cheats(instId, folder);
+      populateWorldCheatsModal(data);
+    } catch (err) {
+      showToast(`Erreur : ${err}`, "error");
+    }
+  };
+  document.getElementById("btn-wc-day").onclick = () => applyWorldCheatAction({ day_time: 1000 }, "Heure réglée sur le Jour !", { preserveForm: true });
+  document.getElementById("btn-wc-night").onclick = () => applyWorldCheatAction({ day_time: 13000 }, "Heure réglée sur la Nuit !", { preserveForm: true });
+  document.getElementById("btn-wc-clear-weather").onclick = () => applyWorldCheatAction({ clear_weather: true }, "Météo remise au clair !", { preserveForm: true });
+  document.getElementById("btn-wc-heal").onclick = () => applyWorldCheatAction({ heal_player: true }, "Joueur soigné (20❤ + Faim) !", { preserveForm: true });
+  document.getElementById("btn-wc-xp").onclick = () => applyWorldCheatAction({ add_xp_levels: 30 }, "+30 niveaux d'XP ajoutés !", { preserveForm: true });
   document.getElementById("btn-save-world-cheats").onclick = () =>
     applyWorldCheatAction(
       {

@@ -623,7 +623,7 @@ def test_user_profile_local_images_and_persistence(tmp_path: Path) -> None:
     assert cleared["avatar_data_url"] == ""
 
 
-def test_singleplayer_world_cheats_nbt_editor(tmp_path: Path) -> None:
+def test_singleplayer_world_cheats_nbt_editor(tmp_path: Path, monkeypatch) -> None:
     from backend.nbt import (
         TAG_BYTE,
         TAG_COMPOUND,
@@ -659,6 +659,16 @@ def test_singleplayer_world_cheats_nbt_editor(tmp_path: Path) -> None:
                             "Health": _NbtTag(TAG_FLOAT, 4.0),
                             "foodLevel": _NbtTag(TAG_INT, 6),
                             "XpLevel": _NbtTag(TAG_INT, 5),
+                            "abilities": _NbtTag(
+                                TAG_COMPOUND,
+                                {
+                                    "mayfly": _NbtTag(TAG_BYTE, 0),
+                                    "instabuild": _NbtTag(TAG_BYTE, 0),
+                                    "invulnerable": _NbtTag(TAG_BYTE, 0),
+                                    "mayBuild": _NbtTag(TAG_BYTE, 1),
+                                    "flying": _NbtTag(TAG_BYTE, 0),
+                                },
+                            ),
                         },
                     ),
                 },
@@ -696,6 +706,19 @@ def test_singleplayer_world_cheats_nbt_editor(tmp_path: Path) -> None:
     assert updated["player_health"] == 20.0
     assert updated["player_food"] == 20
     assert updated["player_xp_level"] == 35
+    assert updated["world_locked"] is False
+
+    from backend.nbt import load_nbt_file
+    _, reloaded = load_nbt_file(world_dir / "level.dat")
+    ab = reloaded.value["Data"].value["Player"].value["abilities"].value
+    assert ab["mayfly"].value == 1
+    assert ab["instabuild"].value == 1
+    assert ab["invulnerable"].value == 1
+    assert ab["mayBuild"].value == 1
+
+    monkeypatch.setattr("backend.nbt.is_world_locked", lambda _p: True)
+    with pytest.raises(RuntimeError, match="actuellement ouvert"):
+        mgr.save_world_cheats("default-vanilla", "MaSurvie", {"day_time": 1000})
 
 
 

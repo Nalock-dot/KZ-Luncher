@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import gzip
 import io
+import os
 import shutil
 import struct
 from pathlib import Path
 from typing import Any
+
+if os.name == "nt":
+    import msvcrt
+else:  # pragma: no cover
+    msvcrt = None
 
 TAG_END = 0
 TAG_BYTE = 1
@@ -159,6 +165,22 @@ def _get_compound(parent: _NbtTag, key: str) -> dict[str, _NbtTag]:
     return {}
 
 
+def is_world_locked(world_dir: Path) -> bool:
+    """Return True if Minecraft currently holds an OS lock on session.lock."""
+    lock_file = world_dir / "session.lock"
+    if not lock_file.exists():
+        return False
+    if msvcrt is None:
+        return False
+    try:
+        with lock_file.open("r+b") as handle:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            return False
+    except OSError:
+        return True
+
+
 def read_world_cheats(world_dir: Path) -> dict[str, Any]:
     """Read singleplayer cheats, gamemode, gamerules, weather, and player stats from level.dat."""
     level_dat = world_dir / "level.dat"
@@ -177,6 +199,7 @@ def read_world_cheats(world_dir: Path) -> dict[str, Any]:
 
     return {
         "world_name": str(data["LevelName"].value) if "LevelName" in data else world_dir.name,
+        "world_locked": is_world_locked(world_dir),
         "allow_commands": bool(data["allowCommands"].value) if "allowCommands" in data else False,
         "game_type": int(data["GameType"].value) if "GameType" in data else 0,
         "day_time": int(data["DayTime"].value) if "DayTime" in data else 1000,
@@ -200,6 +223,12 @@ def write_world_cheats(world_dir: Path, updates: dict[str, Any]) -> dict[str, An
     if not level_dat.exists():
         raise FileNotFoundError("level.dat introuvable dans ce monde.")
 
+    if is_world_locked(world_dir):
+        raise RuntimeError(
+            "Ce monde est actuellement ouvert dans Minecraft ! "
+            "Quitte d'abord le monde (retour au menu Solo) avant d'appliquer les commandes."
+        )
+
     backup_path = world_dir / "level.dat.bak"
     if not backup_path.exists():
         shutil.copy2(level_dat, backup_path)
@@ -213,14 +242,27 @@ def write_world_cheats(world_dir: Path, updates: dict[str, Any]) -> dict[str, An
         gt = max(0, min(3, int(updates["game_type"])))
         data["GameType"] = _NbtTag(TAG_INT, gt)
         if "Player" in data and data["Player"].tag_type == TAG_COMPOUND:
-            data["Player"].value["playerGameType"] = _NbtTag(TAG_INT, gt)
+            player = data["Player"].value
+            player["playerGameType"] = _NbtTag(TAG_INT, gt)
+            if "abilities" in player and player["abilities"].tag_type == TAG_COMPOUND:
+                ab = player["abilities"].value
+                ab["mayfly"] = _NbtTag(TAG_BYTE, 1 if gt in (1, 3) else 0)
+                ab["instabuild"] = _NbtTag(TAG_BYTE, 1 if gt == 1 else 0)
+                ab["invulnerable"] = _NbtTag(TAG_BYTE, 1 if gt in (1, 3) else 0)
+                ab["mayBuild"] = _NbtTag(TAG_BYTE, 0 if gt in (2, 3) else 1)
+                if gt == 3:
+                    ab["flying"] = _NbtTag(TAG_BYTE, 1)
+                elif gt in (0, 2):
+                    ab["flying"] = _NbtTag(TAG_BYTE, 0)
     if "day_time" in updates:
         data["DayTime"] = _NbtTag(TAG_LONG, max(0, int(updates["day_time"])))
     if updates.get("clear_weather"):
         data["raining"] = _NbtTag(TAG_BYTE, 0)
         data["thundering"] = _NbtTag(TAG_BYTE, 0)
-        if "rainTime" in data:
-            data["rainTime"] = _NbtTag(TAG_INT, 120000)
+        data["rainTime"] = _NbtTag(TAG_INT, 120000)
+        data["thunderTime"] = _NbtTag(TAG_INT, 120000)
+        if "clearWeatherTime" in data:
+            data["clearWeatherTime"] = _NbtTag(TAG_INT, 120000)
 
     # GameRules
     if "GameRules" not in data or data["GameRules"].tag_type != TAG_COMPOUND:
