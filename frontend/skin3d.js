@@ -516,6 +516,20 @@
     return `<div style="display:flex;gap:5px;align-items:center;"><span style="width:8px;height:8px;border-radius:2px;background:${accent};"></span><span style="width:11px;height:11px;border-radius:2px;background:${accent};opacity:0.7;"></span><span style="width:7px;height:7px;border-radius:2px;background:${accent};"></span></div>`;
   };
 
+  const _skin3dInstances = new Set();
+
+  function _syncAllSkin3DLoops() {
+    _skin3dInstances.forEach((inst) => inst._syncLoop());
+  }
+
+  document.addEventListener("visibilitychange", _syncAllSkin3DLoops);
+  if (typeof MutationObserver !== "undefined" && document.body) {
+    new MutationObserver(_syncAllSkin3DLoops).observe(document.body, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+  }
+
   class MinecraftSkin3D {
     constructor(container, opts = {}) {
       this.container = container;
@@ -545,9 +559,10 @@
       this.container.innerHTML = "";
       this.container.appendChild(this.scene);
 
+      _skin3dInstances.add(this);
       this._bindPointer();
       this._applyTransform();
-      this._startLoop();
+      this._syncLoop();
     }
 
     _bindPointer() {
@@ -642,16 +657,30 @@
       this._applyTransform();
     }
 
-    _startLoop() {
+    _canRunLoop() {
+      return (
+        this.autoRotate &&
+        !document.hidden &&
+        !document.body.classList.contains("in-game-paused") &&
+        !document.body.classList.contains("fluid-mode")
+      );
+    }
+
+    _syncLoop() {
+      if (!this._canRunLoop()) {
+        if (this._raf !== null) {
+          cancelAnimationFrame(this._raf);
+          this._raf = null;
+        }
+        return;
+      }
+      if (this._raf !== null) return;
       const step = () => {
-        if (
-          this.autoRotate &&
-          !this.dragging &&
-          !document.hidden &&
-          !document.body.classList.contains("in-game-paused") &&
-          !document.body.classList.contains("fluid-mode") &&
-          this.container.offsetParent !== null
-        ) {
+        if (!this._canRunLoop()) {
+          this._raf = null;
+          return;
+        }
+        if (!this.dragging && this.container.offsetParent !== null) {
           this.yaw = (this.yaw + 0.35) % 360;
           this._applyTransform();
         }
@@ -670,6 +699,7 @@
 
     setAutoRotate(enabled) {
       this.autoRotate = Boolean(enabled);
+      this._syncLoop();
     }
 
     resetView() {

@@ -721,6 +721,33 @@ def test_singleplayer_world_cheats_nbt_editor(tmp_path: Path, monkeypatch) -> No
         mgr.save_world_cheats("default-vanilla", "MaSurvie", {"day_time": 1000})
 
 
+def test_stream_compatible_config_fixes_sodium_and_dynamic_fps(tmp_path: Path) -> None:
+    from backend.optimizer import ULTRA_FPS_MODS, ensure_stream_compatible_config
+
+    slugs = [slug for slug, _ in ULTRA_FPS_MODS]
+    assert "dynamic-fps" not in slugs
+    assert "cubes-without-borders" in slugs
+
+    inst_dir = tmp_path / "inst"
+    (inst_dir / "mods").mkdir(parents=True)
+    (inst_dir / "config").mkdir(parents=True)
+    (inst_dir / "mods" / "dynamic-fps-3.11.8.jar").write_bytes(b"jar")
+    (inst_dir / "mods" / "sodium-fabric-0.6.13.jar").write_bytes(b"jar")
+    (inst_dir / "config" / "sodium-options.json").write_text(
+        json.dumps({"performance": {"use_no_error_g_l_context": True}, "advanced": {"cpu_render_ahead_limit": 3}}),
+        encoding="utf-8",
+    )
+
+    fixes = ensure_stream_compatible_config(inst_dir)
+    assert len(fixes) == 2
+    assert not (inst_dir / "mods" / "dynamic-fps-3.11.8.jar").exists()
+    assert (inst_dir / "mods" / "dynamic-fps-3.11.8.jar.disabled").exists()
+
+    patched = json.loads((inst_dir / "config" / "sodium-options.json").read_text(encoding="utf-8"))
+    assert patched["performance"]["use_no_error_g_l_context"] is False
+    assert patched["advanced"]["cpu_render_ahead_limit"] == 2
+
+
 
 
 

@@ -35,7 +35,7 @@ from backend.mojang_api import (
     maven_artifact_key,
     maven_name_to_path,
 )
-from backend.optimizer import compute_optimal_jvm_args
+from backend.optimizer import compute_optimal_jvm_args, ensure_stream_compatible_config
 from backend.server_ping import parse_server_address
 
 LogCallback = Callable[[str], None]
@@ -374,6 +374,10 @@ class GameLauncher:
             log_cb(f"[KZ Turbo] Java {actual_java_major} · {gc_mode}{prio}")
 
         game_dir = self.instances.instance_game_dir(instance.id)
+        stream_fixes = ensure_stream_compatible_config(game_dir)
+        if log_cb:
+            for fix_note in stream_fixes:
+                log_cb(f"[KZ Stream-Fix] {fix_note}")
         started_monotonic = time.monotonic()
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         if self.config.settings.high_priority:

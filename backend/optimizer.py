@@ -16,7 +16,7 @@ ULTRA_FPS_MODS: list[tuple[str, str]] = [
     ("immediatelyfast", "ImmediatelyFast (Entités & HUD)"),
     ("entityculling", "Entity Culling (Masquage hors-champ)"),
     ("modernfix", "ModernFix (Démarrage rapide)"),
-    ("dynamic-fps", "Dynamic FPS (Économie en arrière-plan)"),
+    ("cubes-without-borders", "Cubes Without Borders (Plein écran sans bordure — Anti-bug Discord)"),
     ("badoptimizations", "BadOptimizations (Micro-optimisations)"),
     ("sodium-extra", "Sodium Extra (Compteur FPS & options)"),
     ("reeses-sodium-options", "Reese's Sodium Options (Menu propre)"),
@@ -241,7 +241,9 @@ def apply_performance_profile(instance_dir: Path, profile_key: str = "balanced")
 
     sodium_cfg = _deep_merge(sodium_existing, profile["sodium"])
     cores = os.cpu_count() or 4
-    sodium_cfg.setdefault("performance", {})["chunk_builder_threads"] = max(2, min(8, cores // 2))
+    sodium_cfg.setdefault("performance", {})["chunk_builder_threads"] = max(2, min(6, cores // 2))
+    sodium_cfg.setdefault("performance", {})["use_no_error_g_l_context"] = False
+    sodium_cfg.setdefault("advanced", {})["cpu_render_ahead_limit"] = 2
     sodium_path.write_text(json.dumps(sodium_cfg, indent=2), encoding="utf-8")
 
     # 3. Tune Sodium Extra (enable crisp FPS HUD like Lunar/Badlion)
@@ -270,3 +272,57 @@ def apply_performance_profile(instance_dir: Path, profile_key: str = "balanced")
         "label": profile["label"],
         "chunk_threads": sodium_cfg["performance"]["chunk_builder_threads"],
     }
+
+
+def ensure_stream_compatible_config(instance_dir: Path) -> list[str]:
+    """Auto-fix known OpenGL / Discord screen-share 1-FPS issues before launching an instance.
+
+    1. Forces Sodium `use_no_error_g_l_context = False` and caps `cpu_render_ahead_limit <= 2`
+       (GL_KHR_no_error breaks Discord/OBS OpenGL capture hooks on Windows).
+    2. Disables `dynamic-fps*.jar` if present (its default 1-FPS unfocused throttle drops
+       Discord screen shares to 1 FPS whenever Discord interacts with the game window).
+    """
+    applied: list[str] = []
+    mods_dir = instance_dir / "mods"
+    config_dir = instance_dir / "config"
+
+    has_sodium = False
+    if mods_dir.exists():
+        for jar in mods_dir.glob("*.jar"):
+            low = jar.name.lower()
+            if "sodium" in low and "extra" not in low and "reeses" not in low:
+                has_sodium = True
+            if low.startswith("dynamic-fps"):
+                disabled_path = jar.with_name(jar.name + ".disabled")
+                try:
+                    if disabled_path.exists():
+                        jar.unlink()
+                    else:
+                        jar.rename(disabled_path)
+                    applied.append(f"Dynamic FPS désactivé ({jar.name}) pour éviter le blocage 1 FPS sur Discord")
+                except OSError:
+                    pass
+
+    sodium_path = config_dir / "sodium-options.json"
+    if sodium_path.exists() or has_sodium:
+        sodium_cfg: dict[str, Any] = {}
+        if sodium_path.exists():
+            try:
+                sodium_cfg = json.loads(sodium_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                sodium_cfg = {}
+        perf = sodium_cfg.setdefault("performance", {})
+        adv = sodium_cfg.setdefault("advanced", {})
+        changed = False
+        if perf.get("use_no_error_g_l_context", True) is not False:
+            perf["use_no_error_g_l_context"] = False
+            changed = True
+        if int(adv.get("cpu_render_ahead_limit", 3)) > 2:
+            adv["cpu_render_ahead_limit"] = 2
+            changed = True
+        if changed or not sodium_path.exists():
+            config_dir.mkdir(parents=True, exist_ok=True)
+            sodium_path.write_text(json.dumps(sodium_cfg, indent=2), encoding="utf-8")
+            applied.append("Sodium patché (use_no_error_g_l_context=false, render_ahead=2) pour capture Discord fluide")
+
+    return applied
