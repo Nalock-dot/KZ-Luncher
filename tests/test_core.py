@@ -737,15 +737,20 @@ def test_stream_compatible_config_fixes_sodium_and_dynamic_fps(tmp_path: Path) -
         json.dumps({"performance": {"use_no_error_g_l_context": True}, "advanced": {"cpu_render_ahead_limit": 3}}),
         encoding="utf-8",
     )
+    (inst_dir / "config" / "iris.properties").write_text(
+        "enableShaders=true\nmaxShadowRenderDistance=32\n",
+        encoding="utf-8",
+    )
 
     fixes = ensure_stream_compatible_config(inst_dir)
-    assert len(fixes) == 2
+    assert len(fixes) == 3
     assert not (inst_dir / "mods" / "dynamic-fps-3.11.8.jar").exists()
     assert (inst_dir / "mods" / "dynamic-fps-3.11.8.jar.disabled").exists()
 
     patched = json.loads((inst_dir / "config" / "sodium-options.json").read_text(encoding="utf-8"))
     assert patched["performance"]["use_no_error_g_l_context"] is False
-    assert patched["advanced"]["cpu_render_ahead_limit"] == 2
+    assert patched["advanced"]["cpu_render_ahead_limit"] == 1
+    assert "maxShadowRenderDistance=8" in (inst_dir / "config" / "iris.properties").read_text(encoding="utf-8")
 
 
 

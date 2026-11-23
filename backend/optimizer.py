@@ -99,6 +99,47 @@ PERFORMANCE_PROFILES: dict[str, dict[str, Any]] = {
         },
         "show_fps": True,
     },
+    "stream": {
+        "label": "Mode Stream Discord (Anti-1 FPS)",
+        "description": "Garde 20-30% de GPU libre pour l'encodeur Discord même avec Shaders (60 FPS cap, ombres 8 chunks, render-ahead 1).",
+        "options": {
+            "enableVsync": "false",
+            "maxFps": "60",
+            "renderDistance": "10",
+            "simulationDistance": "8",
+            "graphicsMode": "1",
+            "renderClouds": '"fast"',
+            "particles": "1",
+            "ao": "true",
+            "entityShadows": "true",
+            "biomeBlendRadius": "2",
+            "mipmapLevels": "4",
+            "entityDistanceScaling": "1.0",
+            "rawMouseInput": "true",
+            "autoJump": "false",
+        },
+        "sodium": {
+            "quality": {
+                "weather_quality": "FAST",
+                "leaves_quality": "DEFAULT",
+                "enable_vignette": False,
+            },
+            "performance": {
+                "chunk_builder_threads": 4,
+                "always_defer_chunk_updates_v2": True,
+                "animate_only_visible_textures": True,
+                "use_entity_culling": True,
+                "use_fog_occlusion": True,
+                "use_block_face_culling": True,
+                "use_no_error_g_l_context": False,
+            },
+            "advanced": {
+                "cpu_render_ahead_limit": 1,
+            },
+        },
+        "iris_max_shadow_distance": 8,
+        "show_fps": True,
+    },
     "ultra": {
         "label": "Cinématique Fluide (PC Puissant)",
         "description": "Grande distance d'affichage (16 chunks) avec moteur Sodium optimisé multi-cœurs.",
@@ -241,10 +282,17 @@ def apply_performance_profile(instance_dir: Path, profile_key: str = "balanced")
 
     sodium_cfg = _deep_merge(sodium_existing, profile["sodium"])
     cores = os.cpu_count() or 4
-    sodium_cfg.setdefault("performance", {})["chunk_builder_threads"] = max(2, min(6, cores // 2))
+    default_threads = 4 if profile_key == "stream" else max(2, min(6, cores // 2))
+    sodium_cfg.setdefault("performance", {})["chunk_builder_threads"] = default_threads
     sodium_cfg.setdefault("performance", {})["use_no_error_g_l_context"] = False
-    sodium_cfg.setdefault("advanced", {})["cpu_render_ahead_limit"] = 2
+    sodium_cfg.setdefault("advanced", {})["cpu_render_ahead_limit"] = 1 if profile_key == "stream" else 2
     sodium_path.write_text(json.dumps(sodium_cfg, indent=2), encoding="utf-8")
+
+    # 2b. Tune Iris shadow distance when requested (prevents 99% GPU saturation during Discord stream)
+    iris_path = config_dir / "iris.properties"
+    shadow_cap = profile.get("iris_max_shadow_distance")
+    if shadow_cap is not None and iris_path.exists():
+        _set_properties_key(iris_path, "maxShadowRenderDistance", str(shadow_cap))
 
     # 3. Tune Sodium Extra (enable crisp FPS HUD like Lunar/Badlion)
     extra_path = config_dir / "sodium-extra-options.json"
@@ -272,6 +320,31 @@ def apply_performance_profile(instance_dir: Path, profile_key: str = "balanced")
         "label": profile["label"],
         "chunk_threads": sodium_cfg["performance"]["chunk_builder_threads"],
     }
+
+
+def _set_properties_key(path: Path, key: str, value: str) -> bool:
+    """Update or append a key=value line in a Java .properties file. Returns True if changed."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    prefix = f"{key}="
+    found = False
+    changed = False
+    out: list[str] = []
+    for line in lines:
+        if line.startswith(prefix):
+            found = True
+            if line != f"{prefix}{value}":
+                out.append(f"{prefix}{value}")
+                changed = True
+            else:
+                out.append(line)
+        else:
+            out.append(line)
+    if not found:
+        out.append(f"{prefix}{value}")
+        changed = True
+    if changed:
+        path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return changed
 
 
 def ensure_stream_compatible_config(instance_dir: Path) -> list[str]:
@@ -317,12 +390,28 @@ def ensure_stream_compatible_config(instance_dir: Path) -> list[str]:
         if perf.get("use_no_error_g_l_context", True) is not False:
             perf["use_no_error_g_l_context"] = False
             changed = True
-        if int(adv.get("cpu_render_ahead_limit", 3)) > 2:
-            adv["cpu_render_ahead_limit"] = 2
+        if int(adv.get("cpu_render_ahead_limit", 3)) > 1:
+            adv["cpu_render_ahead_limit"] = 1
             changed = True
         if changed or not sodium_path.exists():
             config_dir.mkdir(parents=True, exist_ok=True)
             sodium_path.write_text(json.dumps(sodium_cfg, indent=2), encoding="utf-8")
-            applied.append("Sodium patché (use_no_error_g_l_context=false, render_ahead=2) pour capture Discord fluide")
+            applied.append("Sodium patché (use_no_error_g_l_context=false, render_ahead=1) pour capture Discord fluide")
+
+    iris_path = config_dir / "iris.properties"
+    if iris_path.exists():
+        try:
+            text = iris_path.read_text(encoding="utf-8", errors="replace")
+            for line in text.splitlines():
+                if line.startswith("maxShadowRenderDistance="):
+                    cur_shadow = int(line.split("=", 1)[1].strip())
+                    if cur_shadow > 12:
+                        _set_properties_key(iris_path, "maxShadowRenderDistance", "8")
+                        applied.append(
+                            f"Iris ombres réduites ({cur_shadow} → 8 chunks) pour éviter la saturation GPU sur Discord"
+                        )
+                    break
+        except (ValueError, OSError):
+            pass
 
     return applied
