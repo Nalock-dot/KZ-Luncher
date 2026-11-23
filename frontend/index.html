@@ -303,19 +303,309 @@
         </div>
       </section>
 
-      <!-- TAB: INSTANCES -->
+      <!-- TAB: INSTANCES (CURSEFORGE-INSPIRED GALLERY + FULL DETAIL WORKSPACE) -->
       <section class="tab-panel" id="tab-instances">
-        <div class="section-header">
-          <div>
-            <h2 data-i18n="instances_title">Mes Instances</h2>
-            <p class="muted" data-i18n="instances_sub">Profils isolés avec logos personnalisables, Vanilla, Fabric, Quilt ou Modpacks.</p>
+        <!-- VIEW 1: INSTANCES GALLERY -->
+        <div id="instances-gallery-view">
+          <div class="section-header">
+            <div>
+              <h2 data-i18n="instances_title">Mes Instances</h2>
+              <p class="muted" data-i18n="instances_sub">Clique sur une instance pour explorer ses mods, mondes, packs, journaux et captures.</p>
+            </div>
+            <div class="btn-row">
+              <button class="ghost-btn" id="btn-import-mrpack" data-i18n="btn_import_mrpack">Importer .mrpack</button>
+              <button class="primary-btn" id="btn-new-instance" data-i18n="btn_new_instance">+ Nouvelle Instance</button>
+            </div>
           </div>
-          <div class="btn-row">
-            <button class="ghost-btn" id="btn-import-mrpack" data-i18n="btn_import_mrpack">Importer .mrpack</button>
-            <button class="primary-btn" id="btn-new-instance" data-i18n="btn_new_instance">+ Nouvelle Instance</button>
+
+          <div class="cf-toolbar">
+            <div class="cf-search-wrap">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input type="text" id="instances-search" class="glass-input cf-search-input" placeholder="Rechercher une instance..." />
+            </div>
+            <select id="instances-loader-filter" class="glass-select cf-filter-select">
+              <option value="">Tous les loaders</option>
+              <option value="fabric">Fabric</option>
+              <option value="quilt">Quilt</option>
+              <option value="vanilla">Vanilla</option>
+            </select>
+            <select id="instances-sort" class="glass-select cf-filter-select">
+              <option value="recent">Tri : Dernière partie</option>
+              <option value="name">Tri : Nom (A-Z)</option>
+              <option value="playtime">Tri : Temps de jeu</option>
+              <option value="mods">Tri : Nombre de mods</option>
+            </select>
+            <div class="cf-view-toggle">
+              <button class="ghost-btn active" id="btn-instances-view-grid" title="Vue Grille">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+                  <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+                </svg>
+              </button>
+              <button class="ghost-btn" id="btn-instances-view-list" title="Vue Liste">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
+                  <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="cf-instances-grid" id="instances-grid"></div>
+        </div>
+
+        <!-- VIEW 2: FULL-PAGE INSTANCE DETAIL WORKSPACE -->
+        <div id="instance-detail-view" class="hidden">
+          <div class="cf-back-bar">
+            <button class="ghost-btn" id="btn-inst-back">&#x2190; Mes Instances</button>
+            <div class="btn-row">
+              <button class="ghost-btn" id="btn-detail-edit">Modifier &amp; Logo</button>
+              <button class="ghost-btn" id="btn-detail-folder">Ouvrir dossier</button>
+              <button class="ghost-btn" id="btn-detail-export">Exporter .mrpack</button>
+              <button class="ghost-btn" id="btn-detail-shortcut">Raccourci Bureau</button>
+              <button class="ghost-btn" id="btn-detail-duplicate">Dupliquer</button>
+              <button class="danger-btn" id="btn-detail-delete" title="Supprimer cette instance">Supprimer</button>
+            </div>
+          </div>
+
+          <!-- Instance Detail Hero Header -->
+          <div class="cf-detail-hero" id="cf-detail-hero">
+            <button type="button" class="cf-detail-cover" id="detail-inst-cover" title="Cliquer pour changer le logo / couverture"></button>
+            <div class="cf-detail-info">
+              <div class="cf-detail-title-row">
+                <h2 id="detail-inst-name">Instance</h2>
+                <span class="hero-badge" id="detail-inst-active-badge">ACTIVE</span>
+              </div>
+              <div class="muted" id="detail-inst-sub">Mon profil · RAM globale</div>
+              <div class="cf-meta-strip">
+                <span class="cf-meta-chip" title="Dernière session">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                  <span id="detail-meta-lastplayed">Jamais lancé</span>
+                </span>
+                <span class="cf-meta-chip" title="Temps de jeu total">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+                  <span id="detail-meta-playtime">0m</span>
+                </span>
+                <span class="cf-meta-chip" title="Version Minecraft">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 12h6M12 9v6"/></svg>
+                  <span id="detail-meta-mc">1.21.4</span>
+                </span>
+                <span class="cf-meta-chip" title="Mod Loader">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/></svg>
+                  <span id="detail-meta-loader">Vanilla</span>
+                </span>
+                <span class="cf-meta-chip" title="Espace disque utilisé">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/></svg>
+                  <span id="detail-meta-disk">0 MB</span>
+                </span>
+              </div>
+            </div>
+            <div class="cf-detail-cta">
+              <button class="play-btn cf-detail-play-btn" id="btn-detail-play">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 20 12 5 21 5 3"/></svg>
+                <span>Jouer</span>
+              </button>
+              <button class="turbo-btn" id="btn-detail-turbo" title="Optimiser les FPS avec KZ Turbo">
+                <svg class="turbo-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>
+                </svg>
+                <span class="turbo-btn-text">KZ Turbo</span>
+                <span class="turbo-btn-dot" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Primary Workspace Tabs + Add Content CTA -->
+          <div class="cf-primary-nav">
+            <div class="cf-primary-tabs" id="detail-main-tabs">
+              <button class="cf-ptab active" data-dtab="content">Contenu <span class="cf-tab-count" id="detail-count-content">0</span></button>
+              <button class="cf-ptab" data-dtab="logs">Journaux</button>
+              <button class="cf-ptab" data-dtab="screenshots">Captures d'écran <span class="cf-tab-count" id="detail-count-shots">0</span></button>
+              <button class="cf-ptab" data-dtab="options">Options &amp; Config</button>
+            </div>
+            <button class="primary-btn" id="btn-im-browse-mods">+ Ajouter du contenu</button>
+          </div>
+
+          <!-- PANE 1: CONTENT (MODS / DATA PACKS / RESOURCE PACKS / SHADERS / WORLDS) -->
+          <div class="cf-dpane" id="dpane-content">
+            <div class="cf-subtabs" id="detail-content-tabs">
+              <button class="cf-stab active" data-ctab="mods">Mods (<span id="detail-count-mods">0</span>)</button>
+              <button class="cf-stab" data-ctab="datapacks">Data Packs (<span id="detail-count-datapacks">0</span>)</button>
+              <button class="cf-stab" data-ctab="resourcepacks">Resource Packs (<span id="detail-count-rp">0</span>)</button>
+              <button class="cf-stab" data-ctab="shaders">Shaders (<span id="detail-count-shaders">0</span>)</button>
+              <button class="cf-stab" data-ctab="worlds">Mondes (<span id="detail-count-worlds">0</span>)</button>
+            </div>
+
+            <!-- SUB-PANE: MODS -->
+            <div class="cf-cpane" id="cpane-mods">
+              <div class="cf-mods-bar">
+                <div class="btn-row">
+                  <button class="ghost-btn" id="btn-update-mods">&#x21BB; Mettre à jour tout</button>
+                  <button class="ghost-btn" id="btn-scan-mods">Scanner sécurité</button>
+                  <button class="ghost-btn" id="btn-detail-open-mods">Dossier /mods</button>
+                </div>
+                <div class="btn-row">
+                  <input type="text" id="detail-mods-search" class="glass-input input-compact" placeholder="Filtrer les mods..." />
+                  <select id="detail-mods-filter" class="glass-select" style="width:128px;height:32px;">
+                    <option value="all">Tous</option>
+                    <option value="enabled">Actifs</option>
+                    <option value="disabled">Désactivés</option>
+                  </select>
+                  <select id="detail-mods-sort" class="glass-select" style="width:142px;height:32px;">
+                    <option value="name">Tri : Nom (A-Z)</option>
+                    <option value="size">Tri : Taille</option>
+                    <option value="status">Tri : Actifs</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="cf-table-wrap">
+                <div class="cf-table-head cf-mods-grid-cols">
+                  <span>Ajout</span>
+                  <span>Auteur</span>
+                  <span style="text-align:center;">Env</span>
+                  <span style="text-align:right;">Taille</span>
+                  <span style="text-align:center;">Actif</span>
+                  <span></span>
+                </div>
+                <div class="cf-table-body" id="installed-mods-list"></div>
+              </div>
+            </div>
+
+            <!-- SUB-PANE: DATA PACKS -->
+            <div class="cf-cpane hidden" id="cpane-datapacks">
+              <div class="cf-mods-bar">
+                <span class="muted">Packs de données globaux placés dans le dossier <code>datapacks/</code>.</span>
+                <button class="ghost-btn" id="btn-detail-open-dp">Ouvrir /datapacks</button>
+              </div>
+              <div class="cf-table-wrap">
+                <div class="cf-table-body" id="installed-dp-list"></div>
+              </div>
+            </div>
+
+            <!-- SUB-PANE: RESOURCE PACKS -->
+            <div class="cf-cpane hidden" id="cpane-resourcepacks">
+              <div class="cf-mods-bar">
+                <span class="muted">Textures et Resource Packs de cette instance.</span>
+                <div class="btn-row">
+                  <button class="primary-btn" id="btn-detail-browse-rp">+ Ajouter un Resource Pack</button>
+                  <button class="ghost-btn" id="btn-detail-open-rp">Ouvrir /resourcepacks</button>
+                </div>
+              </div>
+              <div class="cf-table-wrap">
+                <div class="cf-table-body" id="installed-rp-list"></div>
+              </div>
+            </div>
+
+            <!-- SUB-PANE: SHADERS -->
+            <div class="cf-cpane hidden" id="cpane-shaders">
+              <div class="cf-mods-bar">
+                <span class="muted">Shaders compatibles Iris / OptiFine pour cette instance.</span>
+                <div class="btn-row">
+                  <button class="primary-btn" id="btn-detail-browse-sh">+ Ajouter un Shader</button>
+                  <button class="ghost-btn" id="btn-detail-open-sh">Ouvrir /shaderpacks</button>
+                </div>
+              </div>
+              <div class="cf-table-wrap">
+                <div class="cf-table-body" id="installed-sh-list"></div>
+              </div>
+            </div>
+
+            <!-- SUB-PANE: WORLDS -->
+            <div class="cf-cpane hidden" id="cpane-worlds">
+              <div class="cf-mods-bar">
+                <span class="muted">Sauvegardes solo dans <code>saves/</code> avec backup .zip en 1 clic.</span>
+                <div class="btn-row">
+                  <button class="ghost-btn" id="btn-detail-open-saves">Ouvrir /saves</button>
+                  <button class="ghost-btn" id="btn-detail-open-backups">Ouvrir /backups</button>
+                </div>
+              </div>
+              <div class="cf-table-wrap">
+                <div class="cf-table-body" id="installed-worlds-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PANE 2: INSTANCE LOGS -->
+          <div class="cf-dpane hidden" id="dpane-logs">
+            <div class="cf-mods-bar">
+              <span class="muted" id="detail-log-meta">Fichier logs/latest.log</span>
+              <div class="btn-row">
+                <button class="ghost-btn" id="btn-detail-refresh-log">&#x21BB; Actualiser</button>
+                <button class="ghost-btn" id="btn-detail-open-logs">Ouvrir /logs</button>
+              </div>
+            </div>
+            <div class="console-box cf-log-box" id="detail-log-box">
+              <div class="muted">Aucun journal disponible pour cette instance.</div>
+            </div>
+          </div>
+
+          <!-- PANE 3: INSTANCE SCREENSHOTS -->
+          <div class="cf-dpane hidden" id="dpane-screenshots">
+            <div class="cf-mods-bar">
+              <span class="muted">Captures d'écran (F2) prises dans cette instance.</span>
+              <div class="btn-row">
+                <button class="ghost-btn" id="btn-detail-refresh-shots">&#x21BB; Actualiser</button>
+                <button class="ghost-btn" id="btn-detail-open-shots">Ouvrir /screenshots</button>
+              </div>
+            </div>
+            <div class="screenshots-grid" id="detail-shots-grid"></div>
+          </div>
+
+          <!-- PANE 4: QUICK OPTIONS.TXT & CONFIG -->
+          <div class="cf-dpane hidden" id="dpane-options">
+            <div class="settings-card">
+              <div class="qopt-section-label">Affichage &amp; Performance (options.txt)</div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label><span data-i18n="opt_render">Distance d'affichage</span> : <strong id="qopt-render-val">12</strong> chunks</label>
+                  <input type="range" id="qopt-render" min="2" max="32" step="1" value="12" />
+                </div>
+                <div class="form-group">
+                  <label><span data-i18n="opt_sim">Distance de simulation</span> : <strong id="qopt-sim-val">8</strong> chunks</label>
+                  <input type="range" id="qopt-sim" min="5" max="32" step="1" value="8" />
+                </div>
+              </div>
+              <div class="form-row" style="margin-top:10px;">
+                <div class="form-group">
+                  <label>FOV : <strong id="qopt-fov-val">70°</strong></label>
+                  <input type="range" id="qopt-fov" min="50" max="110" step="1" value="70" />
+                </div>
+                <div class="form-group">
+                  <label data-i18n="opt_fps">FPS Max (260 = Illimité)</label>
+                  <input type="number" id="qopt-fps" class="glass-input" min="30" max="260" step="10" value="144" />
+                </div>
+              </div>
+
+              <div class="qopt-section-label" style="margin-top:16px;">Contrôles &amp; Langue du jeu</div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label><span data-i18n="opt_sens">Sensibilité souris</span> : <strong id="qopt-sens-val">100%</strong></label>
+                  <input type="range" id="qopt-sens" min="10" max="200" step="5" value="100" />
+                </div>
+                <div class="form-group">
+                  <label data-i18n="opt_lang">Langue du jeu</label>
+                  <select id="qopt-lang" class="glass-select">
+                    <option value="fr_fr">Français (FR)</option>
+                    <option value="en_us">English (US)</option>
+                    <option value="es_es">Español (ES)</option>
+                    <option value="de_de">Deutsch (DE)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="btn-row" style="margin-top:14px;justify-content:space-between;">
+                <div class="btn-row">
+                  <label class="inline-check"><input type="checkbox" id="qopt-vsync" /> VSync</label>
+                  <label class="inline-check"><input type="checkbox" id="qopt-autojump" /> Auto-Jump</label>
+                  <label class="inline-check"><input type="checkbox" id="qopt-rawmouse" checked /> Raw Input</label>
+                </div>
+                <button class="primary-btn" id="btn-save-qopts" data-i18n="btn_save_options">Sauvegarder options.txt</button>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="instances-grid" id="instances-grid"></div>
       </section>
 
       <!-- TAB: MODRINTH DISCOVER -->
@@ -381,15 +671,19 @@
         <div class="mods-grid" id="modrinth-results"></div>
       </section>
 
-      <!-- TAB: SKINS 3D WARDROBE -->
+      <!-- TAB: SKINS 3D WARDROBE & K4ZOKU COSMETIC LOCKER -->
       <section class="tab-panel" id="tab-skins">
         <div class="section-header">
           <div>
-            <h2 data-i18n="skins_title">Bibliothèque de Skins 3D</h2>
-            <p class="muted" id="skins-auth-hint" data-i18n="skins_sub">Fais tourner ton skin en 3D, importe des fichiers .png ou applique-le via Mojang.</p>
+            <h2 data-i18n="skins_title">Skins 3D &amp; Casier K4ZOKU</h2>
+            <p class="muted" id="skins-auth-hint" data-i18n="skins_sub">Fais tourner ton skin en 3D, équipe des cosmétiques K4ZOKU ou applique ton skin via Mojang.</p>
           </div>
           <div class="btn-row">
-            <select id="skin-import-variant" class="glass-select" style="width:135px;height:34px;">
+            <div class="filter-pills" id="skins-mode-tabs">
+              <button class="pill-btn active" data-smode="wardrobe">Mes Skins</button>
+              <button class="pill-btn" data-smode="locker">Casier K4ZOKU <span class="cf-tab-count" id="locker-equipped-count">0</span></button>
+            </div>
+            <select id="skin-import-variant" class="glass-select" style="width:130px;height:32px;">
               <option value="classic">Classic (Steve)</option>
               <option value="slim">Slim (Alex)</option>
             </select>
@@ -431,16 +725,113 @@
             </div>
 
             <button class="primary-btn" id="btn-w3d-apply" style="width:100%;" disabled>Équiper ce skin</button>
+
+            <!-- Live 6-Slot Equipped Cosmetics Dock -->
+            <div class="locker-dock" id="locker-equipped-dock"></div>
           </div>
 
-          <!-- Right: Import + Search + Wardrobe Grid -->
+          <!-- Right: Wardrobe OR GOAT-Tier Lunar-style K4ZOKU Cosmetic Locker -->
           <div class="skins-right">
-            <div class="search-bar-row">
-              <input type="text" id="skin-username-input" class="glass-input" placeholder="Importer le skin d'un pseudo Minecraft (ex: Notch, Technoblade)..." maxlength="16" />
-              <button class="ghost-btn" id="btn-import-skin-user" data-i18n="btn_download_skin">Télécharger</button>
-              <input type="text" id="skins-search" class="glass-input" style="max-width:200px;" placeholder="Chercher dans mes skins..." />
+            <!-- SUB-VIEW 1: WARDROBE -->
+            <div id="skins-wardrobe-pane">
+              <div class="search-bar-row">
+                <input type="text" id="skin-username-input" class="glass-input" placeholder="Importer le skin d'un pseudo Minecraft (ex: Notch, Technoblade)..." maxlength="16" />
+                <button class="ghost-btn" id="btn-import-skin-user" data-i18n="btn_download_skin">Télécharger</button>
+                <input type="text" id="skins-search" class="glass-input" style="max-width:200px;" placeholder="Chercher dans mes skins..." />
+              </div>
+              <div class="skins-grid" id="skins-grid"></div>
             </div>
-            <div class="skins-grid" id="skins-grid"></div>
+
+            <!-- SUB-VIEW 2: K4ZOKU COSMETIC LOCKER (LUNAR CLIENT GOAT EDITION) -->
+            <div id="skins-locker-pane" class="hidden">
+              <div class="locker-shell">
+                <!-- Left Vertical Category Icon Rail -->
+                <nav class="locker-rail" id="locker-cat-tabs">
+                  <button class="locker-rail-btn active" data-lcat="all" title="Tous les cosmétiques">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                    <span>Tout</span>
+                  </button>
+                  <button class="locker-rail-btn" data-lcat="cape" title="Capes 3D">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12l2 18-8-3-8 3L6 3Z"/></svg>
+                    <span>Capes</span>
+                  </button>
+                  <button class="locker-rail-btn" data-lcat="wings" title="Ailes 3D">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 12C9 7 4 5 2 6c1 5 4 9 10 10 6-1 9-5 10-10-2-1-7 1-10 6Z"/></svg>
+                    <span>Ailes</span>
+                  </button>
+                  <button class="locker-rail-btn" data-lcat="hat" title="Chapeaux & Couronnes">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m2 18 2-10 5 4 3-6 3 6 5-4 2 10H2Z"/></svg>
+                    <span>Tête</span>
+                  </button>
+                  <button class="locker-rail-btn" data-lcat="face" title="Visage (Visières, Lunettes, Masques)">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="8" width="8" height="6" rx="2"/><rect x="14" y="8" width="8" height="6" rx="2"/><path d="M10 11h4"/></svg>
+                    <span>Visage</span>
+                  </button>
+                  <button class="locker-rail-btn" data-lcat="outfit" title="Dos & Style (Katana, Épaulettes, Écharpe)">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/></svg>
+                    <span>Style</span>
+                  </button>
+                  <button class="locker-rail-btn" data-lcat="aura" title="Auras 3D">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>
+                    <span>Auras</span>
+                  </button>
+                  <div class="locker-rail-sep"></div>
+                  <button class="locker-rail-btn" data-lcat="presets" title="Tenues sauvegardées">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                    <span>Presets</span>
+                  </button>
+                </nav>
+
+                <!-- Main Locker Showcase Column -->
+                <div class="locker-main">
+                  <div class="locker-top-bar">
+                    <div class="cf-search-wrap" style="min-width:160px;">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+                      </svg>
+                      <input type="text" id="locker-search" class="glass-input cf-search-input" placeholder="Rechercher un cosmétique..." />
+                    </div>
+                    <select id="locker-rarity-filter" class="glass-select" style="width:145px;height:34px;">
+                      <option value="">Toutes raretés</option>
+                      <option value="signature">K4ZOKU Signature</option>
+                      <option value="legendary">Légendaire</option>
+                      <option value="epic">Épique</option>
+                      <option value="rare">Rare</option>
+                    </select>
+                    <button class="ghost-btn" id="btn-locker-only-equipped" style="height:34px;">Équipés</button>
+                  </div>
+
+                  <div class="locker-color-bar">
+                    <div class="locker-swatches" id="locker-color-swatches">
+                      <span class="micro-label" style="margin-right:4px;">TEINTE 3D</span>
+                      <button type="button" class="locker-swatch" data-lcolor="#22c55e" style="background:#22c55e" title="K4ZOKU Vert"></button>
+                      <button type="button" class="locker-swatch" data-lcolor="#38bdf8" style="background:#38bdf8" title="Cyber Bleu"></button>
+                      <button type="button" class="locker-swatch" data-lcolor="#e11d48" style="background:#e11d48" title="Crimson"></button>
+                      <button type="button" class="locker-swatch" data-lcolor="#f59e0b" style="background:#f59e0b" title="Or Royal"></button>
+                      <button type="button" class="locker-swatch" data-lcolor="#a855f7" style="background:#a855f7" title="Nébula"></button>
+                      <button type="button" class="locker-swatch" data-lcolor="#f9a8d4" style="background:#f9a8d4" title="Pastel Rose"></button>
+                      <button type="button" class="locker-swatch" data-lcolor="#f8fafc" style="background:#f8fafc" title="Blanc Pur"></button>
+                      <input type="color" id="locker-color-input" class="locker-color-picker" value="#22c55e" title="Couleur personnalisée" />
+                    </div>
+                    <div class="btn-row">
+                      <button class="ghost-btn" id="btn-locker-clear" style="height:28px;font-size:11.5px;">Tout retirer</button>
+                    </div>
+                  </div>
+
+                  <!-- Cosmetics Showcase Grid -->
+                  <div class="locker-grid" id="locker-grid"></div>
+
+                  <!-- Presets Sub-View -->
+                  <div id="locker-presets-pane" class="hidden">
+                    <div class="search-bar-row" style="margin-bottom:12px;">
+                      <input type="text" id="locker-preset-name" class="glass-input" placeholder="Nom de la tenue (ex: K4ZOKU Tryhard, Chill)..." maxlength="32" />
+                      <button class="primary-btn" id="btn-locker-save-preset">Sauvegarder la tenue actuelle</button>
+                    </div>
+                    <div class="locker-presets-grid" id="locker-presets-grid"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -868,100 +1259,6 @@
       <div class="ms-login-box">
         <button class="ms-btn" id="btn-ms-login">Se connecter avec Microsoft</button>
         <div id="ms-device-status" class="ms-status hidden"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: UNIFIED INSTANCE MANAGER (MODS / WORLDS / PACKS / QUICK OPTIONS) -->
-  <div class="modal-backdrop hidden" id="modal-instance-mods">
-    <div class="modal-card modal-wide">
-      <div class="modal-header">
-        <h3 id="modal-mods-title">Gestion de l'instance</h3>
-        <button class="win-btn" data-close-modal="modal-instance-mods">&#x2715;</button>
-      </div>
-
-      <div class="filter-pills" id="inst-mgr-tabs">
-        <button class="pill-btn active" data-imtab="mods">Mods</button>
-        <button class="pill-btn" data-imtab="worlds">Mondes</button>
-        <button class="pill-btn" data-imtab="packs">Packs &amp; Shaders</button>
-        <button class="pill-btn" data-imtab="options">Options jeu</button>
-      </div>
-
-      <!-- SUB-TAB: MODS -->
-      <div class="im-pane" id="im-pane-mods">
-        <div class="btn-row" style="margin-bottom:10px;">
-          <button class="primary-btn" id="btn-im-browse-mods">+ Ajouter des mods</button>
-          <button class="ghost-btn" id="btn-update-mods">Mettre à jour (Modrinth)</button>
-          <button class="ghost-btn" id="btn-scan-mods">Scanner sécurité</button>
-        </div>
-        <div class="installed-mods-list" id="installed-mods-list"></div>
-      </div>
-
-      <!-- SUB-TAB: WORLDS -->
-      <div class="im-pane hidden" id="im-pane-worlds">
-        <div class="installed-mods-list" id="installed-worlds-list"></div>
-      </div>
-
-      <!-- SUB-TAB: PACKS & SHADERS -->
-      <div class="im-pane hidden" id="im-pane-packs">
-        <div class="form-group" style="margin-bottom:10px;">
-          <label class="micro-label">RESOURCE PACKS</label>
-          <div class="installed-mods-list" id="installed-rp-list" style="max-height:115px;"></div>
-        </div>
-        <div class="form-group">
-          <label class="micro-label">SHADERS</label>
-          <div class="installed-mods-list" id="installed-sh-list" style="max-height:115px;"></div>
-        </div>
-      </div>
-
-      <!-- SUB-TAB: QUICK OPTIONS.TXT -->
-      <div class="im-pane hidden" id="im-pane-options">
-        <div class="qopt-section-label">Affichage &amp; Performance</div>
-        <div class="form-row">
-          <div class="form-group">
-            <label><span data-i18n="opt_render">Distance d'affichage</span> : <strong id="qopt-render-val">12</strong> chunks</label>
-            <input type="range" id="qopt-render" min="2" max="32" step="1" value="12" />
-          </div>
-          <div class="form-group">
-            <label><span data-i18n="opt_sim">Distance de simulation</span> : <strong id="qopt-sim-val">8</strong> chunks</label>
-            <input type="range" id="qopt-sim" min="5" max="32" step="1" value="8" />
-          </div>
-        </div>
-        <div class="form-row" style="margin-top:10px;">
-          <div class="form-group">
-            <label>FOV : <strong id="qopt-fov-val">70°</strong></label>
-            <input type="range" id="qopt-fov" min="50" max="110" step="1" value="70" />
-          </div>
-          <div class="form-group">
-            <label data-i18n="opt_fps">FPS Max (260 = Illimité)</label>
-            <input type="number" id="qopt-fps" class="glass-input" min="30" max="260" step="10" value="144" />
-          </div>
-        </div>
-
-        <div class="qopt-section-label" style="margin-top:14px;">Contrôles &amp; Langue du jeu</div>
-        <div class="form-row">
-          <div class="form-group">
-            <label><span data-i18n="opt_sens">Sensibilité souris</span> : <strong id="qopt-sens-val">100%</strong></label>
-            <input type="range" id="qopt-sens" min="10" max="200" step="5" value="100" />
-          </div>
-          <div class="form-group">
-            <label data-i18n="opt_lang">Langue du jeu</label>
-            <select id="qopt-lang" class="glass-select">
-              <option value="fr_fr">Français (FR)</option>
-              <option value="en_us">English (US)</option>
-              <option value="es_es">Español (ES)</option>
-              <option value="de_de">Deutsch (DE)</option>
-            </select>
-          </div>
-        </div>
-        <div class="btn-row" style="margin-top:12px;justify-content:space-between;">
-          <div class="btn-row">
-            <label class="inline-check"><input type="checkbox" id="qopt-vsync" /> VSync</label>
-            <label class="inline-check"><input type="checkbox" id="qopt-autojump" /> Auto-Jump</label>
-            <label class="inline-check"><input type="checkbox" id="qopt-rawmouse" checked /> Raw Input</label>
-          </div>
-          <button class="primary-btn" id="btn-save-qopts" data-i18n="btn_save_options">Sauvegarder options.txt</button>
-        </div>
       </div>
     </div>
   </div>
