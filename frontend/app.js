@@ -351,7 +351,9 @@ function applyFluidMode(enabled, persist = false) {
   const isFluid = Boolean(enabled);
   state.settings.performance_mode = isFluid;
   document.body.classList.toggle("fluid-mode", isFluid);
-  document.getElementById("btn-fluid-mode").classList.toggle("active", isFluid);
+  const fluidBtn = document.getElementById("btn-fluid-mode");
+  fluidBtn.classList.toggle("active", isFluid);
+  fluidBtn.setAttribute("aria-checked", String(isFluid));
   document.getElementById("set-perf-mode").checked = isFluid;
   if (homeSkin3D) homeSkin3D.setAutoRotate(!isFluid);
   if (wardrobeSkin3D) wardrobeSkin3D.setAutoRotate(!isFluid);
