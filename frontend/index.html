@@ -138,14 +138,80 @@
           <button class="theme-dot hidden" id="dot-theme-cozy" data-quick-theme="cozy" style="background:#f472b6" title="Cozy Pastel"></button>
         </div>
 
-        <button class="account-pill" id="btn-open-accounts">
-          <img id="sidebar-avatar" class="avatar" src="" alt="Skin" />
-          <div class="account-info">
-            <div class="account-name" id="sidebar-username">Steve</div>
-            <div class="account-type" id="sidebar-acctype">Profil Local</div>
+        <div class="profile-anchor">
+          <!-- Discord-style Bottom-Left Profile Popout -->
+          <div class="profile-popout hidden" id="profile-popout">
+            <div class="pp-banner" id="pp-banner">
+              <img class="pp-banner-img hidden" id="pp-banner-img" alt="" />
+              <button type="button" class="pp-banner-edit" id="btn-pp-edit-banner" title="Importer une bannière locale">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+            </div>
+            <div class="pp-head-row">
+              <div class="pp-avatar-wrap" id="btn-pp-edit-avatar" title="Cliquer pour changer l'avatar">
+                <img id="pp-avatar-img" class="pp-avatar-img" src="" alt="Avatar" />
+                <span class="pp-status-dot status-online" id="pp-status-dot"></span>
+              </div>
+              <div class="pp-thought hidden" id="pp-thought"></div>
+            </div>
+
+            <div class="pp-identity">
+              <div class="pp-display-row">
+                <strong id="pp-display-name">Steve</strong>
+                <span class="pp-tag hidden" id="pp-guild-tag">K4ZK</span>
+              </div>
+              <div class="pp-sub-row">
+                <span id="pp-username">Steve</span>
+                <span class="pp-badges">
+                  <span class="pp-badge" title="Membre KZ-Luncher">KZ</span>
+                  <span class="pp-badge" title="KZ Turbo">⚡</span>
+                  <span class="pp-badge" id="pp-badge-acc" title="Compte Minecraft">MC</span>
+                </span>
+              </div>
+              <div class="pp-bio hidden" id="pp-bio"></div>
+            </div>
+
+            <div class="pp-menu">
+              <button type="button" class="pp-menu-btn" id="btn-pp-edit-profile">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                <span>Modifier le profil</span>
+              </button>
+              <div class="pp-status-row" id="pp-status-picker">
+                <span class="pp-status-lbl">Statut</span>
+                <div class="pp-status-dots">
+                  <button type="button" class="pp-sdot status-online" data-pstatus="online" title="En ligne"></button>
+                  <button type="button" class="pp-sdot status-idle" data-pstatus="idle" title="Absent"></button>
+                  <button type="button" class="pp-sdot status-dnd" data-pstatus="dnd" title="Ne pas déranger"></button>
+                  <button type="button" class="pp-sdot status-offline" data-pstatus="offline" title="Invisible"></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="pp-menu">
+              <button type="button" class="pp-menu-btn" id="btn-pp-switch-account">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                <span>Changer de compte</span>
+                <span class="pp-arrow">&#x203A;</span>
+              </button>
+              <button type="button" class="pp-menu-btn" id="btn-pp-copy-id">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>Copier l'identifiant</span>
+              </button>
+            </div>
           </div>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-        </button>
+
+          <button class="account-pill" id="btn-open-accounts">
+            <div class="avatar-wrap">
+              <img id="sidebar-avatar" class="avatar" src="" alt="Skin" />
+              <span class="pp-status-dot status-online" id="sidebar-status-dot"></span>
+            </div>
+            <div class="account-info">
+              <div class="account-name" id="sidebar-username">Steve</div>
+              <div class="account-type" id="sidebar-acctype">Profil Local</div>
+            </div>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 15 12 9 18 15"/></svg>
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -1123,6 +1189,60 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- MODAL: EDIT DISCORD-STYLE LOCAL PROFILE -->
+  <div class="modal-backdrop hidden" id="modal-edit-profile">
+    <div class="modal-card modal-medium">
+      <div class="modal-header">
+        <h3>Modifier le profil KZ-Luncher</h3>
+        <button class="win-btn" data-close-modal="modal-edit-profile">&#x2715;</button>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Avatar local (PNG/JPG/GIF)</label>
+          <div class="btn-row">
+            <button type="button" class="primary-btn" id="btn-prof-pick-avatar" style="flex:1;">Importer une image</button>
+            <button type="button" class="ghost-btn" id="btn-prof-reset-avatar" title="Revenir à la tête Minecraft">Skin MC</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Bannière locale (PNG/JPG/GIF)</label>
+          <div class="btn-row">
+            <button type="button" class="primary-btn" id="btn-prof-pick-banner" style="flex:1;">Importer une bannière</button>
+            <button type="button" class="ghost-btn" id="btn-prof-reset-banner" title="Retirer l'image">✕</button>
+          </div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Nom affiché</label>
+          <input type="text" id="prof-display-name" class="glass-input" placeholder="Ex: iyad" maxlength="32" />
+        </div>
+        <div class="form-group">
+          <label>Tag Clan (optionnel)</label>
+          <input type="text" id="prof-guild-tag" class="glass-input" placeholder="Ex: K4ZK" maxlength="8" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Bulle de statut</label>
+          <input type="text" id="prof-custom-status" class="glass-input" placeholder="Ex: /K4ZOKU" maxlength="48" />
+        </div>
+        <div class="form-group">
+          <label>Couleur de bannière (si sans image)</label>
+          <input type="color" id="prof-banner-color" class="glass-input" style="padding:3px;height:38px;cursor:pointer;" value="#2b3144" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Bio</label>
+        <input type="text" id="prof-bio" class="glass-input" placeholder="Une petite phrase sur ton profil..." maxlength="140" />
+      </div>
+      <div class="modal-actions">
+        <button class="ghost-btn" data-close-modal="modal-edit-profile">Annuler</button>
+        <button class="primary-btn" id="btn-save-profile">Enregistrer</button>
+      </div>
+    </div>
   </div>
 
   <!-- MODAL: NEW INSTANCE -->

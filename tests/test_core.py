@@ -585,6 +585,45 @@ def test_cosmetics_locker_lifecycle(tmp_path: Path) -> None:
     assert all(p["id"] != saved_id for p in reloaded.get_state()["presets"])
 
 
+def test_user_profile_local_images_and_persistence(tmp_path: Path) -> None:
+    from backend.profile import UserProfileManager
+    from backend.skins import _build_fallback_steve_png
+
+    mgr = UserProfileManager(tmp_path)
+    p0 = mgr.get_profile()
+    assert p0["status"] == "online"
+    assert p0["avatar_data_url"] == ""
+
+    # Update text fields & status
+    updated = mgr.update_profile(
+        {
+            "display_name": "Iyad",
+            "status": "dnd",
+            "custom_status": "/K4ZOKU",
+            "guild_tag": "K4ZK",
+            "bio": "Joueur Minecraft",
+            "banner_color": "#e11d48",
+        }
+    )
+    assert updated["display_name"] == "Iyad"
+    assert updated["status"] == "dnd"
+
+    # Import local PNG for avatar & banner
+    sample_png = tmp_path / "pfp.png"
+    sample_png.write_bytes(_build_fallback_steve_png())
+    mgr.set_image_from_file("avatar", sample_png)
+    mgr.set_image_from_file("banner", sample_png)
+
+    reloaded = UserProfileManager(tmp_path)
+    prof = reloaded.get_profile()
+    assert prof["avatar_data_url"].startswith("data:image/png;base64,")
+    assert prof["banner_data_url"].startswith("data:image/png;base64,")
+
+    cleared = reloaded.clear_image("avatar")
+    assert cleared["avatar_data_url"] == ""
+
+
+
 
 
 

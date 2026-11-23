@@ -40,6 +40,7 @@ from backend.news import (
     fetch_youtube_videos,
 )
 from backend.optimizer import PERFORMANCE_PROFILES, apply_performance_profile
+from backend.profile import UserProfileManager
 from backend.security import redact_sensitive_text
 from backend.server_ping import ping_servers_batch
 from backend.shortcuts import create_instance_desktop_shortcut
@@ -63,6 +64,7 @@ class LauncherAPI:
         self.auth = AuthManager(self.config)
         self.skins = SkinWardrobe(self.config.root_dir)
         self.cosmetics = CosmeticsLocker(self.config.root_dir)
+        self.profile = UserProfileManager(self.config.root_dir)
         self.game_launcher = GameLauncher(self.config, self.instances, self.auth)
         self.discord = DiscordRPC(self.config.settings.discord_app_id)
         self._window: webview.Window | None = None
@@ -143,6 +145,7 @@ class LauncherAPI:
             "skins": self.skins.list_skins(),
             "active_skin": self.skins.get_active_skin(),
             "cosmetics": self.cosmetics.get_state(),
+            "profile": self.profile.get_profile(),
             "system_info": get_system_info(),
             "jvm_presets": JVM_PRESETS,
             "perf_profiles": {
@@ -521,6 +524,28 @@ class LauncherAPI:
 
     def delete_cosmetics_preset(self, preset_id: str) -> dict[str, Any]:
         return self.cosmetics.delete_preset(preset_id)
+
+    # --- Local Discord-style User Profile ---
+    def get_user_profile(self) -> dict[str, Any]:
+        return self.profile.get_profile()
+
+    def update_user_profile(self, updates: dict[str, Any]) -> dict[str, Any]:
+        return self.profile.update_profile(updates)
+
+    def pick_profile_image_dialog(self, kind: str) -> dict[str, Any]:
+        if not self._window:
+            return {"updated": False}
+        res = self._window.create_file_dialog(
+            webview.OPEN_DIALOG,
+            file_types=("Images (*.png;*.jpg;*.jpeg;*.webp;*.gif)",),
+        )
+        if not res or len(res) == 0:
+            return {"updated": False}
+        prof = self.profile.set_image_from_file(kind, Path(res[0]))
+        return {"updated": True, "profile": prof}
+
+    def clear_profile_image(self, kind: str) -> dict[str, Any]:
+        return self.profile.clear_image(kind)
 
     # --- Modrinth, Turbo Optimizer & Modpacks ---
     def search_modrinth(

@@ -19,6 +19,7 @@ const state = {
   skins: [],
   activeSkin: null,
   cosmetics: { catalog: [], equipped: {}, color: "#22c55e", presets: [] },
+  profile: { display_name: "", status: "online", custom_status: "/K4ZOKU", guild_tag: "K4ZK", bio: "", banner_color: "#2b3144", avatar_data_url: "", banner_data_url: "" },
   skinsMode: "wardrobe",
   lockerCategory: "all",
   lockerOnlyEquipped: false,
@@ -418,12 +419,100 @@ function renderAll() {
   applyLanguage(state.settings.language || "fr");
 }
 
+function applyAvatarVisuals() {
+  const acc = state.activeAccount;
+  const prof = state.profile || {};
+  const customAvatar = prof.avatar_data_url || "";
+  const sidebarAvatar = document.getElementById("sidebar-avatar");
+  const ppAvatar = document.getElementById("pp-avatar-img");
+  if (customAvatar) {
+    if (sidebarAvatar) sidebarAvatar.src = customAvatar;
+    if (ppAvatar) ppAvatar.src = customAvatar;
+    sidebarAvatar?.classList.remove("is-pixel");
+    ppAvatar?.classList.remove("is-pixel");
+  } else if (state.currentAccountSkinUrl) {
+    renderAvatarUrlFromSkin(state.currentAccountSkinUrl, (url) => {
+      if (sidebarAvatar) sidebarAvatar.src = url;
+      if (ppAvatar) ppAvatar.src = url;
+      sidebarAvatar?.classList.add("is-pixel");
+      ppAvatar?.classList.add("is-pixel");
+    });
+  }
+}
+
+function renderProfilePopout() {
+  const acc = state.activeAccount || { username: "Steve", account_type: "offline", uuid: "" };
+  const prof = state.profile || {};
+  const displayName = prof.display_name || acc.username;
+  const status = prof.status || "online";
+
+  const sbName = document.getElementById("sidebar-username");
+  const sbSub = document.getElementById("sidebar-acctype");
+  const sbDot = document.getElementById("sidebar-status-dot");
+  if (sbName) sbName.textContent = displayName;
+  if (sbSub) sbSub.textContent = prof.custom_status || (acc.account_type === "microsoft" ? "Compte Microsoft" : "Profil Local");
+  if (sbDot) sbDot.className = `pp-status-dot status-${status}`;
+
+  const banner = document.getElementById("pp-banner");
+  const bannerImg = document.getElementById("pp-banner-img");
+  if (banner) {
+    banner.style.background = prof.banner_data_url
+      ? "var(--bg-chrome)"
+      : `linear-gradient(135deg, ${prof.banner_color || "#2b3144"} 0%, color-mix(in srgb, var(--accent) 35%, #11131a) 100%)`;
+  }
+  if (bannerImg) {
+    bannerImg.src = prof.banner_data_url || "";
+    bannerImg.classList.toggle("hidden", !prof.banner_data_url);
+  }
+
+  const ppDot = document.getElementById("pp-status-dot");
+  if (ppDot) ppDot.className = `pp-status-dot status-${status}`;
+  document.querySelectorAll("#pp-status-picker .pp-sdot").forEach((b) => {
+    b.classList.toggle("active", b.dataset.pstatus === status);
+  });
+
+  const thought = document.getElementById("pp-thought");
+  if (thought) {
+    thought.textContent = prof.custom_status || "";
+    thought.classList.toggle("hidden", !prof.custom_status);
+  }
+  document.getElementById("pp-display-name").textContent = displayName;
+  document.getElementById("pp-username").textContent = acc.username;
+
+  const tagEl = document.getElementById("pp-guild-tag");
+  if (tagEl) {
+    tagEl.textContent = prof.guild_tag || "";
+    tagEl.classList.toggle("hidden", !prof.guild_tag);
+  }
+  const bioEl = document.getElementById("pp-bio");
+  if (bioEl) {
+    bioEl.textContent = prof.bio || "";
+    bioEl.classList.toggle("hidden", !prof.bio);
+  }
+  const badgeAcc = document.getElementById("pp-badge-acc");
+  if (badgeAcc) {
+    badgeAcc.textContent = acc.account_type === "microsoft" ? "MS" : "MC";
+    badgeAcc.title = acc.account_type === "microsoft" ? "Compte Microsoft Officiel" : "Profil Local";
+  }
+
+  applyAvatarVisuals();
+}
+
+function openEditProfileModal() {
+  const prof = state.profile || {};
+  document.getElementById("profile-popout").classList.add("hidden");
+  document.getElementById("prof-display-name").value = prof.display_name || "";
+  document.getElementById("prof-guild-tag").value = prof.guild_tag || "";
+  document.getElementById("prof-custom-status").value = prof.custom_status || "";
+  document.getElementById("prof-banner-color").value = prof.banner_color || "#2b3144";
+  document.getElementById("prof-bio").value = prof.bio || "";
+  document.getElementById("modal-edit-profile").classList.remove("hidden");
+}
+
 async function renderSidebarAccount() {
   const acc = state.activeAccount;
   if (!acc) return;
-  document.getElementById("sidebar-username").textContent = acc.username;
-  document.getElementById("sidebar-acctype").textContent =
-    acc.account_type === "microsoft" ? "Compte Microsoft" : "Profil Local";
+  renderProfilePopout();
 
   let dataUrl = "";
   let variant = "classic";
@@ -438,9 +527,7 @@ async function renderSidebarAccount() {
 
   if (dataUrl) {
     state.currentAccountSkinUrl = dataUrl;
-    renderAvatarUrlFromSkin(dataUrl, (url) => {
-      document.getElementById("sidebar-avatar").src = url;
-    });
+    applyAvatarVisuals();
     if (homeSkin3D) homeSkin3D.loadSkin(dataUrl, variant);
     renderSkin2DCanvas(document.getElementById("home-skin-2d"), dataUrl, variant, "avatar");
     if (wardrobeSkin3D && !state.previewSkinId) {
@@ -2998,10 +3085,114 @@ function setupEvents() {
     }
   };
 
-  // Accounts Modal
-  document.getElementById("btn-open-accounts").onclick = () => {
+  // Discord-style Bottom-Left Profile Popout & Account Modal
+  document.getElementById("btn-open-accounts").onclick = (e) => {
+    e.stopPropagation();
+    const pop = document.getElementById("profile-popout");
+    const willShow = pop.classList.contains("hidden");
+    closeAllInstanceMenus();
+    if (willShow) {
+      renderProfilePopout();
+      pop.classList.remove("hidden");
+    } else {
+      pop.classList.add("hidden");
+    }
+  };
+  document.getElementById("profile-popout").onclick = (e) => e.stopPropagation();
+  document.addEventListener("click", () => {
+    document.getElementById("profile-popout")?.classList.add("hidden");
+  });
+  document.getElementById("btn-pp-edit-profile").onclick = openEditProfileModal;
+  document.getElementById("btn-pp-edit-avatar").onclick = async () => {
+    try {
+      const res = await api().pick_profile_image_dialog("avatar");
+      if (res && res.updated) {
+        state.profile = res.profile;
+        renderProfilePopout();
+        showToast("Avatar local importé !", "success");
+      }
+    } catch (err) {
+      showToast(`Erreur image : ${err}`, "error");
+    }
+  };
+  document.getElementById("btn-pp-edit-banner").onclick = async () => {
+    try {
+      const res = await api().pick_profile_image_dialog("banner");
+      if (res && res.updated) {
+        state.profile = res.profile;
+        renderProfilePopout();
+        showToast("Bannière locale importée !", "success");
+      }
+    } catch (err) {
+      showToast(`Erreur image : ${err}`, "error");
+    }
+  };
+  document.querySelectorAll("#pp-status-picker .pp-sdot").forEach((btn) => {
+    btn.onclick = async () => {
+      state.profile = await api().update_user_profile({ status: btn.dataset.pstatus });
+      renderProfilePopout();
+    };
+  });
+  document.getElementById("btn-pp-switch-account").onclick = () => {
+    document.getElementById("profile-popout").classList.add("hidden");
     renderAccountsModal();
     document.getElementById("modal-accounts").classList.remove("hidden");
+  };
+  document.getElementById("btn-pp-copy-id").onclick = () => {
+    const acc = state.activeAccount;
+    if (acc) {
+      navigator.clipboard?.writeText(`${acc.username} (${acc.uuid})`);
+      showToast(`Identifiant copié : ${acc.username}`, "success");
+    }
+    document.getElementById("profile-popout").classList.add("hidden");
+  };
+
+  // Edit Profile Modal Controls
+  document.getElementById("btn-prof-pick-avatar").onclick = async () => {
+    try {
+      const res = await api().pick_profile_image_dialog("avatar");
+      if (res && res.updated) {
+        state.profile = res.profile;
+        renderProfilePopout();
+        showToast("Avatar importé !", "success");
+      }
+    } catch (err) {
+      showToast(`Erreur image : ${err}`, "error");
+    }
+  };
+  document.getElementById("btn-prof-reset-avatar").onclick = async () => {
+    state.profile = await api().clear_profile_image("avatar");
+    renderProfilePopout();
+    showToast("Avatar réinitialisé sur le skin Minecraft");
+  };
+  document.getElementById("btn-prof-pick-banner").onclick = async () => {
+    try {
+      const res = await api().pick_profile_image_dialog("banner");
+      if (res && res.updated) {
+        state.profile = res.profile;
+        renderProfilePopout();
+        showToast("Bannière importée !", "success");
+      }
+    } catch (err) {
+      showToast(`Erreur image : ${err}`, "error");
+    }
+  };
+  document.getElementById("btn-prof-reset-banner").onclick = async () => {
+    state.profile = await api().clear_profile_image("banner");
+    renderProfilePopout();
+    showToast("Bannière retirée");
+  };
+  document.getElementById("btn-save-profile").onclick = async () => {
+    state.profile = await api().update_user_profile({
+      display_name: document.getElementById("prof-display-name").value.trim(),
+      guild_tag: document.getElementById("prof-guild-tag").value.trim(),
+      custom_status: document.getElementById("prof-custom-status").value.trim(),
+      banner_color: document.getElementById("prof-banner-color").value,
+      bio: document.getElementById("prof-bio").value.trim(),
+    });
+    document.getElementById("modal-edit-profile").classList.add("hidden");
+    renderProfilePopout();
+    showToast("Profil mis à jour !", "success");
   };
   document.getElementById("btn-add-offline").onclick = async () => {
     const username = document.getElementById("offline-username").value.trim();
@@ -3039,6 +3230,7 @@ window.addEventListener("pywebviewready", async () => {
   state.skins = initial.skins || [];
   state.activeSkin = initial.active_skin || null;
   state.cosmetics = initial.cosmetics || { catalog: [], equipped: {}, color: "#22c55e", presets: [] };
+  state.profile = initial.profile || state.profile;
   state.isLaunching = initial.is_launching;
   state.isGameRunning = initial.is_game_running;
 
