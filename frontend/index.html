@@ -274,9 +274,18 @@
               </div>
 
               <div class="hero-quick-actions">
-                <button class="ghost-btn" id="btn-hero-fps-boost" data-i18n="btn_optimize_fps">Optimiser FPS</button>
-                <button class="ghost-btn" id="btn-hero-options" data-i18n="btn_quick_options">Options jeu</button>
-                <button class="ghost-btn" id="btn-hero-manage" data-i18n="btn_manage_mods">Mods &amp; Mondes</button>
+                <button class="ghost-btn" id="btn-hero-fps-boost">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+                  <span data-i18n="btn_optimize_fps">Optimiser FPS</span>
+                </button>
+                <button class="ghost-btn" id="btn-hero-options">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+                  <span data-i18n="btn_quick_options">Options jeu</span>
+                </button>
+                <button class="ghost-btn" id="btn-hero-manage">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg>
+                  <span data-i18n="btn_manage_mods">Mods &amp; Mondes</span>
+                </button>
               </div>
 
               <div class="progress-wrap hidden" id="launch-progress-wrap">
@@ -357,10 +366,22 @@
               <p class="muted" data-i18n="news_sub">Mises à jour officielles Minecraft Java et mods populaires Modrinth.</p>
             </div>
             <div class="filter-pills" id="news-source-tabs">
-              <button class="pill-btn active" data-news-tab="java">Minecraft Java</button>
-              <button class="pill-btn" data-news-tab="curseforge">CurseForge</button>
-              <button class="pill-btn" data-news-tab="mods">Mods Populaires</button>
-              <button class="pill-btn" data-news-tab="videos">Vidéos</button>
+              <button class="pill-btn active" data-news-tab="java">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 12h6M12 9v6"/></svg>
+                <span>Minecraft Java</span>
+              </button>
+              <button class="pill-btn" data-news-tab="curseforge">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5Z"/></svg>
+                <span>CurseForge</span>
+              </button>
+              <button class="pill-btn" data-news-tab="mods">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg>
+                <span>Mods Populaires</span>
+              </button>
+              <button class="pill-btn" data-news-tab="videos">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                <span>Vidéos</span>
+              </button>
             </div>
           </div>
           <div class="news-carousel" id="news-grid">
@@ -379,8 +400,14 @@
               <p class="muted" data-i18n="instances_sub">Clique sur une instance pour explorer ses mods, mondes, packs, journaux et captures.</p>
             </div>
             <div class="btn-row">
-              <button class="ghost-btn" id="btn-import-mrpack" data-i18n="btn_import_mrpack">Importer .mrpack</button>
-              <button class="primary-btn" id="btn-new-instance" data-i18n="btn_new_instance">+ Nouvelle Instance</button>
+              <button class="ghost-btn" id="btn-import-mrpack">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span data-i18n="btn_import_mrpack">Importer .mrpack</span>
+              </button>
+              <button class="primary-btn" id="btn-new-instance">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span data-i18n="btn_new_instance">Nouvelle Instance</span>
+              </button>
             </div>
           </div>
 
@@ -391,18 +418,24 @@
               </svg>
               <input type="text" id="instances-search" class="glass-input cf-search-input" placeholder="Rechercher une instance..." />
             </div>
-            <select id="instances-loader-filter" class="glass-select cf-filter-select">
-              <option value="">Tous les loaders</option>
-              <option value="fabric">Fabric</option>
-              <option value="quilt">Quilt</option>
-              <option value="vanilla">Vanilla</option>
-            </select>
-            <select id="instances-sort" class="glass-select cf-filter-select">
-              <option value="recent">Tri : Dernière partie</option>
-              <option value="name">Tri : Nom (A-Z)</option>
-              <option value="playtime">Tri : Temps de jeu</option>
-              <option value="mods">Tri : Nombre de mods</option>
-            </select>
+            <div class="kz-select-wrap">
+              <svg class="kz-select-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+              <select id="instances-loader-filter" class="glass-select cf-filter-select">
+                <option value="">Tous les loaders</option>
+                <option value="fabric">Fabric</option>
+                <option value="quilt">Quilt</option>
+                <option value="vanilla">Vanilla</option>
+              </select>
+            </div>
+            <div class="kz-select-wrap">
+              <svg class="kz-select-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg>
+              <select id="instances-sort" class="glass-select cf-filter-select">
+                <option value="recent">Tri : Dernière partie</option>
+                <option value="name">Tri : Nom (A-Z)</option>
+                <option value="playtime">Tri : Temps de jeu</option>
+                <option value="mods">Tri : Nombre de mods</option>
+              </select>
+            </div>
             <div class="cf-view-toggle">
               <button class="ghost-btn active" id="btn-instances-view-grid" title="Vue Grille">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -425,14 +458,35 @@
         <!-- VIEW 2: FULL-PAGE INSTANCE DETAIL WORKSPACE -->
         <div id="instance-detail-view" class="hidden">
           <div class="cf-back-bar">
-            <button class="ghost-btn" id="btn-inst-back">&#x2190; Mes Instances</button>
+            <button class="ghost-btn" id="btn-inst-back">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+              <span>Mes Instances</span>
+            </button>
             <div class="btn-row">
-              <button class="ghost-btn" id="btn-detail-edit">Modifier &amp; Logo</button>
-              <button class="ghost-btn" id="btn-detail-folder">Ouvrir dossier</button>
-              <button class="ghost-btn" id="btn-detail-export">Exporter .mrpack</button>
-              <button class="ghost-btn" id="btn-detail-shortcut">Raccourci Bureau</button>
-              <button class="ghost-btn" id="btn-detail-duplicate">Dupliquer</button>
-              <button class="danger-btn" id="btn-detail-delete" title="Supprimer cette instance">Supprimer</button>
+              <button class="ghost-btn" id="btn-detail-edit">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+                <span>Modifier &amp; Logo</span>
+              </button>
+              <button class="ghost-btn" id="btn-detail-folder">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                <span>Ouvrir dossier</span>
+              </button>
+              <button class="ghost-btn" id="btn-detail-export">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Exporter .mrpack</span>
+              </button>
+              <button class="ghost-btn" id="btn-detail-shortcut">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+                <span>Raccourci Bureau</span>
+              </button>
+              <button class="ghost-btn" id="btn-detail-duplicate">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>Dupliquer</span>
+              </button>
+              <button class="danger-btn" id="btn-detail-delete" title="Supprimer cette instance">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                <span>Supprimer</span>
+              </button>
             </div>
           </div>
 
@@ -486,44 +540,91 @@
           <!-- Primary Workspace Tabs + Add Content CTA -->
           <div class="cf-primary-nav">
             <div class="cf-primary-tabs" id="detail-main-tabs">
-              <button class="cf-ptab active" data-dtab="content">Contenu <span class="cf-tab-count" id="detail-count-content">0</span></button>
-              <button class="cf-ptab" data-dtab="logs">Journaux</button>
-              <button class="cf-ptab" data-dtab="screenshots">Captures d'écran <span class="cf-tab-count" id="detail-count-shots">0</span></button>
-              <button class="cf-ptab" data-dtab="options">Options &amp; Config</button>
+              <button class="cf-ptab active" data-dtab="content">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16.5 9.4-9-5.19"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+                <span>Contenu</span>
+                <span class="cf-tab-count" id="detail-count-content">0</span>
+              </button>
+              <button class="cf-ptab" data-dtab="logs">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                <span>Journaux</span>
+              </button>
+              <button class="cf-ptab" data-dtab="screenshots">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                <span>Captures d'écran</span>
+                <span class="cf-tab-count" id="detail-count-shots">0</span>
+              </button>
+              <button class="cf-ptab" data-dtab="options">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+                <span>Options &amp; Config</span>
+              </button>
             </div>
-            <button class="primary-btn" id="btn-im-browse-mods">+ Ajouter du contenu</button>
+            <button class="primary-btn" id="btn-im-browse-mods">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>Ajouter du contenu</span>
+            </button>
           </div>
 
           <!-- PANE 1: CONTENT (MODS / DATA PACKS / RESOURCE PACKS / SHADERS / WORLDS) -->
           <div class="cf-dpane" id="dpane-content">
             <div class="cf-subtabs" id="detail-content-tabs">
-              <button class="cf-stab active" data-ctab="mods">Mods (<span id="detail-count-mods">0</span>)</button>
-              <button class="cf-stab" data-ctab="datapacks">Data Packs (<span id="detail-count-datapacks">0</span>)</button>
-              <button class="cf-stab" data-ctab="resourcepacks">Resource Packs (<span id="detail-count-rp">0</span>)</button>
-              <button class="cf-stab" data-ctab="shaders">Shaders (<span id="detail-count-shaders">0</span>)</button>
-              <button class="cf-stab" data-ctab="worlds">Mondes (<span id="detail-count-worlds">0</span>)</button>
+              <button class="cf-stab active" data-ctab="mods">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg>
+                <span>Mods (<span id="detail-count-mods">0</span>)</span>
+              </button>
+              <button class="cf-stab" data-ctab="datapacks">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+                <span>Data Packs (<span id="detail-count-datapacks">0</span>)</span>
+              </button>
+              <button class="cf-stab" data-ctab="resourcepacks">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2Z"/></svg>
+                <span>Resource Packs (<span id="detail-count-rp">0</span>)</span>
+              </button>
+              <button class="cf-stab" data-ctab="shaders">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                <span>Shaders (<span id="detail-count-shaders">0</span>)</span>
+              </button>
+              <button class="cf-stab" data-ctab="worlds">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"/></svg>
+                <span>Mondes (<span id="detail-count-worlds">0</span>)</span>
+              </button>
             </div>
 
             <!-- SUB-PANE: MODS -->
             <div class="cf-cpane" id="cpane-mods">
               <div class="cf-mods-bar">
                 <div class="btn-row">
-                  <button class="ghost-btn" id="btn-update-mods">&#x21BB; Mettre à jour tout</button>
-                  <button class="ghost-btn" id="btn-scan-mods">Scanner sécurité</button>
-                  <button class="ghost-btn" id="btn-detail-open-mods">Dossier /mods</button>
+                  <button class="ghost-btn" id="btn-update-mods">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                    <span>Mettre à jour tout</span>
+                  </button>
+                  <button class="ghost-btn" id="btn-scan-mods">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+                    <span>Scanner sécurité</span>
+                  </button>
+                  <button class="ghost-btn" id="btn-detail-open-mods">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                    <span>Dossier /mods</span>
+                  </button>
                 </div>
                 <div class="btn-row">
                   <input type="text" id="detail-mods-search" class="glass-input input-compact" placeholder="Filtrer les mods..." />
-                  <select id="detail-mods-filter" class="glass-select" style="width:128px;height:32px;">
-                    <option value="all">Tous</option>
-                    <option value="enabled">Actifs</option>
-                    <option value="disabled">Désactivés</option>
-                  </select>
-                  <select id="detail-mods-sort" class="glass-select" style="width:142px;height:32px;">
-                    <option value="name">Tri : Nom (A-Z)</option>
-                    <option value="size">Tri : Taille</option>
-                    <option value="status">Tri : Actifs</option>
-                  </select>
+                  <div class="kz-select-wrap">
+                    <svg class="kz-select-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                    <select id="detail-mods-filter" class="glass-select" style="width:136px;height:32px;">
+                      <option value="all">Tous</option>
+                      <option value="enabled">Actifs</option>
+                      <option value="disabled">Désactivés</option>
+                    </select>
+                  </div>
+                  <div class="kz-select-wrap">
+                    <svg class="kz-select-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg>
+                    <select id="detail-mods-sort" class="glass-select" style="width:152px;height:32px;">
+                      <option value="name">Tri : Nom (A-Z)</option>
+                      <option value="size">Tri : Taille</option>
+                      <option value="status">Tri : Actifs</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -684,54 +785,81 @@
             </p>
           </div>
           <div class="filter-pills">
-            <button class="pill-btn active" data-ptype="mod">Mods</button>
-            <button class="pill-btn" data-ptype="modpack">Modpacks</button>
-            <button class="pill-btn" data-ptype="resourcepack">Resource Packs</button>
-            <button class="pill-btn" data-ptype="shader">Shaders</button>
+            <button class="pill-btn active" data-ptype="mod">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg>
+              <span>Mods</span>
+            </button>
+            <button class="pill-btn" data-ptype="modpack">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+              <span>Modpacks</span>
+            </button>
+            <button class="pill-btn" data-ptype="resourcepack">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+              <span>Resource Packs</span>
+            </button>
+            <button class="pill-btn" data-ptype="shader">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              <span>Shaders</span>
+            </button>
           </div>
         </div>
 
         <div class="search-bar-row" style="flex-wrap:wrap;">
           <input type="text" id="modrinth-query" class="glass-input" style="flex:2;min-width:210px;" placeholder="Rechercher Sodium, Create, JEI, Fabulously Optimized, Shaders..." />
-          <select id="modrinth-version" class="glass-select" style="width:145px;">
-            <option value="__instance__">Version instance</option>
-            <option value="">Toutes versions</option>
-            <option value="1.21.4">1.21.4</option>
-            <option value="1.21.1">1.21.1</option>
-            <option value="1.20.4">1.20.4</option>
-            <option value="1.20.1">1.20.1</option>
-            <option value="1.19.4">1.19.4</option>
-            <option value="1.19.2">1.19.2</option>
-            <option value="1.18.2">1.18.2</option>
-            <option value="1.16.5">1.16.5</option>
-            <option value="1.12.2">1.12.2</option>
-            <option value="1.8.9">1.8.9</option>
-          </select>
-          <select id="modrinth-loader" class="glass-select" style="width:135px;">
-            <option value="__instance__">Loader instance</option>
-            <option value="">Tous loaders</option>
-            <option value="fabric">Fabric</option>
-            <option value="quilt">Quilt</option>
-            <option value="forge">Forge</option>
-            <option value="neoforge">NeoForge</option>
-          </select>
-          <select id="modrinth-category" class="glass-select" style="width:150px;">
-            <option value="">Toutes catégories</option>
-            <option value="optimization">Optimisation</option>
-            <option value="adventure">Aventure</option>
-            <option value="technology">Technologie</option>
-            <option value="magic">Magie</option>
-            <option value="decoration">Décoration</option>
-            <option value="utility">Utilitaires</option>
-            <option value="worldgen">Génération</option>
-          </select>
-          <select id="modrinth-sort" class="glass-select" style="width:150px;">
-            <option value="downloads">Populaires</option>
-            <option value="updated">Mis à jour</option>
-            <option value="newest">Nouveautés</option>
-            <option value="relevance">Pertinence</option>
-          </select>
-          <button class="primary-btn" id="btn-search-modrinth" data-i18n="btn_search">Rechercher</button>
+          <div class="kz-select-wrap">
+            <svg class="kz-select-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
+            <select id="modrinth-version" class="glass-select" style="width:162px;">
+              <option value="__instance__">Version instance</option>
+              <option value="">Toutes versions</option>
+              <option value="1.21.4">1.21.4</option>
+              <option value="1.21.1">1.21.1</option>
+              <option value="1.20.4">1.20.4</option>
+              <option value="1.20.1">1.20.1</option>
+              <option value="1.19.4">1.19.4</option>
+              <option value="1.19.2">1.19.2</option>
+              <option value="1.18.2">1.18.2</option>
+              <option value="1.16.5">1.16.5</option>
+              <option value="1.12.2">1.12.2</option>
+              <option value="1.8.9">1.8.9</option>
+            </select>
+          </div>
+          <div class="kz-select-wrap">
+            <svg class="kz-select-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+            <select id="modrinth-loader" class="glass-select" style="width:154px;">
+              <option value="__instance__">Loader instance</option>
+              <option value="">Tous loaders</option>
+              <option value="fabric">Fabric</option>
+              <option value="quilt">Quilt</option>
+              <option value="forge">Forge</option>
+              <option value="neoforge">NeoForge</option>
+            </select>
+          </div>
+          <div class="kz-select-wrap">
+            <svg class="kz-select-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <select id="modrinth-category" class="glass-select" style="width:168px;">
+              <option value="">Toutes catégories</option>
+              <option value="optimization">Optimisation</option>
+              <option value="adventure">Aventure</option>
+              <option value="technology">Technologie</option>
+              <option value="magic">Magie</option>
+              <option value="decoration">Décoration</option>
+              <option value="utility">Utilitaires</option>
+              <option value="worldgen">Génération</option>
+            </select>
+          </div>
+          <div class="kz-select-wrap">
+            <svg class="kz-select-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg>
+            <select id="modrinth-sort" class="glass-select" style="width:150px;">
+              <option value="downloads">Populaires</option>
+              <option value="updated">Mis à jour</option>
+              <option value="newest">Nouveautés</option>
+              <option value="relevance">Pertinence</option>
+            </select>
+          </div>
+          <button class="primary-btn" id="btn-search-modrinth">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <span data-i18n="btn_search">Rechercher</span>
+          </button>
         </div>
 
         <div class="mods-grid" id="modrinth-results"></div>
@@ -746,14 +874,27 @@
           </div>
           <div class="btn-row">
             <div class="filter-pills" id="skins-mode-tabs">
-              <button class="pill-btn active" data-smode="wardrobe">Mes Skins</button>
-              <button class="pill-btn" data-smode="locker">Casier K4ZOKU <span class="cf-tab-count" id="locker-equipped-count">0</span></button>
+              <button class="pill-btn active" data-smode="wardrobe">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <span>Mes Skins</span>
+              </button>
+              <button class="pill-btn" data-smode="locker">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+                <span>Casier K4ZOKU</span>
+                <span class="cf-tab-count" id="locker-equipped-count">0</span>
+              </button>
             </div>
-            <select id="skin-import-variant" class="glass-select" style="width:130px;height:32px;">
-              <option value="classic">Classic (Steve)</option>
-              <option value="slim">Slim (Alex)</option>
-            </select>
-            <button class="primary-btn" id="btn-import-skin-file" data-i18n="btn_import_skin_png">+ Importer PNG</button>
+            <div class="kz-select-wrap">
+              <svg class="kz-select-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+              <select id="skin-import-variant" class="glass-select" style="width:146px;height:32px;">
+                <option value="classic">Classic (Steve)</option>
+                <option value="slim">Slim (Alex)</option>
+              </select>
+            </div>
+            <button class="primary-btn" id="btn-import-skin-file">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span data-i18n="btn_import_skin_png">Importer PNG</span>
+            </button>
           </div>
         </div>
 

@@ -4444,4 +4444,49 @@ body.in-game-paused *::after {
   transition: none !important;
 }
 
+/* Inline Icon Select Wrapper & Icon Alignment for Pills/Tabs/Buttons */
+.kz-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.kz-select-wrap > .kz-select-ico {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  pointer-events: none;
+  z-index: 1;
+  transition: color 0.15s ease;
+}
+.kz-select-wrap:focus-within > .kz-select-ico,
+.kz-select-wrap:hover > .kz-select-ico {
+  color: var(--accent);
+}
+.kz-select-wrap > .glass-select {
+  padding-left: 30px;
+}
+.pill-btn,
+.cf-ptab,
+.cf-stab,
+.ghost-btn,
+.primary-btn,
+.danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.pill-btn svg,
+.cf-ptab svg,
+.cf-stab svg,
+.ghost-btn svg,
+.primary-btn svg,
+.danger-btn svg {
+  flex-shrink: 0;
+}
+
 .hidden { display: none !important; }
