@@ -27,7 +27,8 @@ public final class KzHudRenderer {
         // Always render active toast banner at top-center even if HUD is toggled off
         renderToast(g, mc.font, g.guiWidth(), st);
 
-        if (!st.hudEnabled || mc.getDebugOverlay().showDebugScreen()) {
+        // Hide HUD whenever a menu/screen is open (fixes overlap behind Pause / Inventory / RShift!)
+        if (mc.screen != null || !st.hudEnabled || mc.getDebugOverlay().showDebugScreen()) {
             return;
         }
 
@@ -72,9 +73,24 @@ public final class KzHudRenderer {
             int kw = 64;
             int kx = st.hudRightSide ? (sw - kw - 8) : 8;
             renderKeystrokes(g, mc, font, kx, y + 2, st);
+            y += 82;
         }
 
-        // 4. Armor Durability HUD (beside hotbar on right)
+        // 4. Active Potion Effects HUD
+        if (st.modPotionHud && !mc.player.getActiveEffects().isEmpty()) {
+            for (var eff : mc.player.getActiveEffects()) {
+                int sec = Math.max(0, eff.getDuration() / 20);
+                String time = String.format("%d:%02d", sec / 60, sec % 60);
+                String name = eff.getEffect().value().getDisplayName().getString();
+                String txt = name + " " + (eff.getAmplifier() + 1) + "  " + time;
+                int pw = font.width(txt) + 16;
+                int px = st.hudRightSide ? (sw - pw - 8) : 8;
+                drawTacticalPill(g, font, px, y, pw, 16, txt, false, st);
+                y += 19;
+            }
+        }
+
+        // 5. Armor Durability HUD (beside hotbar on right)
         if (st.hudArmor) {
             renderArmorHud(g, mc, font, sw, sh, st);
         }
@@ -196,15 +212,13 @@ public final class KzHudRenderer {
     }
 
     public static void renderDiscordProfilePill(GuiGraphics g, Font font, int rightX, int y, KzState st) {
-        String name = (st.playerName == null || st.playerName.isBlank())
-            ? Minecraft.getInstance().getUser().getName()
-            : st.playerName;
-        String tag = (st.guildTag == null || st.guildTag.isBlank()) ? "" : "[" + st.guildTag + "] ";
-        String sub = (st.customStatus == null || st.customStatus.isBlank()) ? "" : " · " + st.customStatus;
-        String full = tag + name + sub;
+        int w = computeDiscordPillWidth(font, st);
+        renderDiscordProfilePillLeft(g, font, rightX - w, y, st);
+    }
 
+    public static void renderDiscordProfilePillLeft(GuiGraphics g, Font font, int x, int y, KzState st) {
+        String full = formatDiscordPillText(st);
         int w = font.width(full) + 22;
-        int x = rightX - w;
         g.fill(x, y, x + w, y + 18, st.surface(225));
         g.renderOutline(x, y, w, 18, KzState.argb(120, st.accentRgb));
 
@@ -216,6 +230,19 @@ public final class KzHudRenderer {
         };
         g.fill(x + 6, y + 6, x + 12, y + 12, dotColor);
         g.drawString(font, full, x + 16, y + 5, 0xFFF3F4F6, true);
+    }
+
+    private static int computeDiscordPillWidth(Font font, KzState st) {
+        return font.width(formatDiscordPillText(st)) + 22;
+    }
+
+    private static String formatDiscordPillText(KzState st) {
+        String name = (st.playerName == null || st.playerName.isBlank())
+            ? Minecraft.getInstance().getUser().getName()
+            : st.playerName;
+        String tag = (st.guildTag == null || st.guildTag.isBlank()) ? "" : "[" + st.guildTag + "] ";
+        String sub = (st.customStatus == null || st.customStatus.isBlank()) ? "" : " · " + st.customStatus;
+        return tag + name + sub;
     }
 
     private static String shortKeyName(String raw, String fallback) {

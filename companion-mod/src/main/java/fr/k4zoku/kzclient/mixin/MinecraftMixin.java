@@ -21,10 +21,15 @@ public abstract class MinecraftMixin {
         Minecraft mc = (Minecraft) (Object) this;
         KzState.INSTANCE.onClientTick();
 
+        if (mc.player != null && KzState.INSTANCE.modToggleSprint && mc.options.keyUp.isDown()
+            && !mc.player.isShiftKeyDown() && !mc.player.horizontalCollision) {
+            mc.player.setSprinting(true);
+        }
+
         if (mc.getWindow() != null) {
             boolean down = InputConstants.isKeyDown(mc.getWindow().getWindow(), GLFW.GLFW_KEY_RIGHT_SHIFT);
             if (down && !kz$rshiftWasDown && mc.screen == null) {
-                mc.setScreen(new KzClientScreen(null));
+                mc.setScreen(new KzClientScreen(null, 0));
             }
             kz$rshiftWasDown = down;
         }

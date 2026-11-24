@@ -1,22 +1,39 @@
 package fr.k4zoku.kzclient;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+
+import java.util.function.BooleanSupplier;
 
 /**
- * In-game & menu KZ-Luncher Client overlay (opened via Right Shift or Title/Pause buttons).
+ * Lunar Client-inspired Mods, 3D Cosmetics, Solo Live & Themes Menu (opened via Right Shift).
+ * Zero vanilla stone buttons — custom dark matte UI with green/red outlined module cards.
  */
 public final class KzClientScreen extends Screen {
+    private static final ResourceLocation CREST_TEX = ResourceLocation.fromNamespaceAndPath(
+        "kzclient", "textures/gui/kz_crest.png"
+    );
+
     private final Screen parent;
-    private int activeTab = 0; // 0 = HUD, 1 = Cosmétiques 3D, 2 = Commandes Solo Live
+    private int activeTab;       // 0 = MODS, 1 = COSMÉTIQUES, 2 = SOLO LIVE, 3 = THÈMES
+    private int modCategory = 0; // 0 = ALL, 1 = HUD, 2 = GAMEPLAY
+
+    public KzClientScreen(Screen parent, int initialTab) {
+        super(Component.literal("KZ Client"));
+        this.parent = parent;
+        this.activeTab = initialTab;
+    }
 
     public KzClientScreen(Screen parent) {
-        super(Component.literal("KZ-Luncher Client"));
-        this.parent = parent;
+        this(parent, 0);
     }
 
     @Override
@@ -24,193 +41,325 @@ public final class KzClientScreen extends Screen {
         return false;
     }
 
+    private int panelW() { return Math.min(484, this.width - 20); }
+    private int panelH() { return Math.min(286, this.height - 20); }
+    private int panelX() { return (this.width - panelW()) / 2; }
+    private int panelY() { return (this.height - panelH()) / 2; }
+
     @Override
     protected void init() {
         clearWidgets();
         KzState st = KzState.INSTANCE;
         st.reloadIfChanged(false);
 
-        int panelW = Math.min(430, this.width - 24);
-        int panelH = Math.min(266, this.height - 24);
-        int px = (this.width - panelW) / 2;
-        int py = (this.height - panelH) / 2;
+        int px = panelX();
+        int py = panelY();
+        int pw = panelW();
+        int ph = panelH();
 
-        // Top tab bar
-        int tabY = py + 32;
-        int tabW = (panelW - 32) / 3;
-        addRenderableWidget(Button.builder(
-            Component.literal((activeTab == 0 ? "● " : "") + "HUD Tactique"),
-            b -> { activeTab = 0; rebuildWidgets(); }
-        ).bounds(px + 12, tabY, tabW, 20).build());
-
-        addRenderableWidget(Button.builder(
-            Component.literal((activeTab == 1 ? "● " : "") + "Casier K4ZOKU 3D"),
-            b -> { activeTab = 1; rebuildWidgets(); }
-        ).bounds(px + 16 + tabW, tabY, tabW, 20).build());
-
-        addRenderableWidget(Button.builder(
-            Component.literal((activeTab == 2 ? "● " : "") + "Commandes Solo"),
-            b -> { activeTab = 2; rebuildWidgets(); }
-        ).bounds(px + 20 + tabW * 2, tabY, tabW, 20).build());
-
-        int bodyY = py + 60;
-
-        if (activeTab == 0) {
-            buildHudTab(px, bodyY, panelW, st);
-        } else if (activeTab == 1) {
-            buildCosmeticsTab(px, bodyY, panelW, st);
-        } else {
-            buildSoloCommandsTab(px, bodyY, panelW, st);
+        // 1. Top Centered Header Tabs (MODS | COSMÉTIQUES | SOLO LIVE | THÈMES) + [✕]
+        String[] topTabs = {"M O D S", "C O S M É T I Q U E S", "S O L O   L I V E", "T H È M E S"};
+        int[] tabWidths = {64, 108, 86, 72};
+        int totalTw = 0;
+        for (int w : tabWidths) totalTw += w + 6;
+        int tx = px + (pw - totalTw) / 2 + 18;
+        for (int i = 0; i < topTabs.length; i++) {
+            final int tabIdx = i;
+            addRenderableWidget(new HeaderTabButton(tx, py + 7, tabWidths[i], 18, topTabs[i], activeTab == i, () -> {
+                activeTab = tabIdx;
+                rebuildWidgets();
+            }));
+            tx += tabWidths[i] + 6;
         }
 
-        // Close button
-        addRenderableWidget(Button.builder(
-            Component.literal("Fermer [Échap]"),
-            b -> onClose()
-        ).bounds(px + panelW - 106, py + panelH - 26, 94, 18).build());
+        // Top-right close [✕]
+        addRenderableWidget(new KzLunarButton(px + pw - 26, py + 7, 18, 18, "✕", false, this::onClose));
+
+        // 2. Left Sidebar Profiles (just like Lunar Screenshot 2: Default, Arena PvP, Survie Chill, Stream)
+        int sideW = 104;
+        int sideX = px + 8;
+        int sideY = py + 38;
+        String[][] profiles = {
+            {"Default", "◈ Default"},
+            {"PvP", "⚔ Arena PvP"},
+            {"Survie", "🌲 Survie Chill"},
+            {"Stream", "🎥 Stream HUD"}
+        };
+        for (int i = 0; i < profiles.length; i++) {
+            final String pKey = profiles[i][0];
+            final String pLbl = profiles[i][1];
+            addRenderableWidget(new SidebarProfileButton(
+                sideX, sideY + i * 23, sideW, 20, pLbl, pKey.equals(st.activeProfile),
+                () -> {
+                    applyModProfile(st, pKey);
+                    rebuildWidgets();
+                }
+            ));
+        }
+
+        // Bottom-left blue/accent "HUD LAYOUT" button (like Lunar's EDIT HUD LAYOUT!)
+        addRenderableWidget(new KzLunarButton(
+            sideX, py + ph - 28, sideW, 20,
+            st.hudRightSide ? "HUD : DROITE" : "HUD : GAUCHE",
+            true,
+            () -> {
+                st.hudRightSide = !st.hudRightSide;
+                st.saveToDisk();
+                rebuildWidgets();
+            }
+        ));
+
+        // 3. Main Content Area (right of sidebar)
+        int contentX = px + sideW + 18;
+        int contentY = py + 38;
+        int contentW = pw - sideW - 26;
+
+        if (activeTab == 0) {
+            buildModsGrid(contentX, contentY, contentW, st);
+        } else if (activeTab == 1) {
+            buildCosmeticsGrid(contentX, contentY, contentW, st);
+        } else if (activeTab == 2) {
+            buildSoloLiveGrid(contentX, contentY, contentW);
+        } else {
+            buildThemesGrid(contentX, contentY, contentW, st);
+        }
     }
 
-    private void buildHudTab(int px, int bodyY, int panelW, KzState st) {
-        int colW = (panelW - 30) / 2;
-        int c1 = px + 12;
-        int c2 = px + 18 + colW;
+    private void applyModProfile(KzState st, String profile) {
+        st.activeProfile = profile;
+        st.hudEnabled = true;
+        switch (profile) {
+            case "PvP" -> {
+                st.hudFps = true; st.hudCps = true; st.hudKeystrokes = true;
+                st.hudArmor = true; st.modPotionHud = true; st.hudCoords = false;
+                st.modToggleSprint = true; st.hudWatermark = true;
+            }
+            case "Survie" -> {
+                st.hudFps = true; st.hudCps = false; st.hudKeystrokes = false;
+                st.hudArmor = true; st.modPotionHud = true; st.hudCoords = true;
+                st.modToggleSprint = true; st.hudWatermark = true;
+            }
+            case "Stream" -> {
+                st.hudFps = true; st.hudCps = true; st.hudKeystrokes = false;
+                st.hudArmor = false; st.modPotionHud = false; st.hudCoords = false;
+                st.modToggleSprint = true; st.hudWatermark = true;
+            }
+            default -> {
+                st.hudFps = true; st.hudCps = true; st.hudKeystrokes = true;
+                st.hudArmor = true; st.modPotionHud = true; st.hudCoords = true;
+                st.modToggleSprint = true; st.hudWatermark = true;
+            }
+        }
+        st.saveToDisk();
+        st.showToast("Profil chargé : " + profile);
+    }
 
-        addRenderableWidget(Button.builder(
-            Component.literal("HUD Global : " + onOff(st.hudEnabled)),
-            b -> { st.hudEnabled = !st.hudEnabled; st.saveToDisk(); rebuildWidgets(); }
-        ).bounds(c1, bodyY, colW, 20).build());
+    private void buildModsGrid(int cx, int cy, int cw, KzState st) {
+        // Filter pills row (ALL | HUD | GAMEPLAY | HUD GLOBAL)
+        String[] cats = {"ALL", "HUD", "GAMEPLAY"};
+        int pillX = cx;
+        for (int i = 0; i < cats.length; i++) {
+            final int ci = i;
+            addRenderableWidget(new FilterPillButton(pillX, cy, 56, 16, cats[i], modCategory == i, () -> {
+                modCategory = ci;
+                rebuildWidgets();
+            }));
+            pillX += 60;
+        }
+        addRenderableWidget(new FilterPillButton(
+            cx + cw - 86, cy, 86, 16,
+            st.hudEnabled ? "HUD : ACTIF" : "HUD : COUPÉ",
+            st.hudEnabled,
+            () -> { st.hudEnabled = !st.hudEnabled; st.saveToDisk(); rebuildWidgets(); }
+        ));
 
-        addRenderableWidget(Button.builder(
-            Component.literal("Position : " + (st.hudRightSide ? "Haut-Droite" : "Haut-Gauche")),
-            b -> { st.hudRightSide = !st.hudRightSide; st.saveToDisk(); rebuildWidgets(); }
-        ).bounds(c2, bodyY, colW, 20).build());
-
-        addRenderableWidget(Button.builder(
-            Component.literal("Badge KZ Thème : " + onOff(st.hudWatermark)),
-            b -> { st.hudWatermark = !st.hudWatermark; st.saveToDisk(); rebuildWidgets(); }
-        ).bounds(c1, bodyY + 25, colW, 20).build());
-
-        addRenderableWidget(Button.builder(
-            Component.literal("Compteur FPS : " + onOff(st.hudFps)),
-            b -> { st.hudFps = !st.hudFps; st.saveToDisk(); rebuildWidgets(); }
-        ).bounds(c2, bodyY + 25, colW, 20).build());
-
-        addRenderableWidget(Button.builder(
-            Component.literal("Compteur CPS (G/D) : " + onOff(st.hudCps)),
-            b -> { st.hudCps = !st.hudCps; st.saveToDisk(); rebuildWidgets(); }
-        ).bounds(c1, bodyY + 50, colW, 20).build());
-
-        addRenderableWidget(Button.builder(
-            Component.literal("Coordonnées XYZ : " + onOff(st.hudCoords)),
-            b -> { st.hudCoords = !st.hudCoords; st.saveToDisk(); rebuildWidgets(); }
-        ).bounds(c2, bodyY + 50, colW, 20).build());
-
-        addRenderableWidget(Button.builder(
-            Component.literal("Keystrokes ZQSD : " + onOff(st.hudKeystrokes)),
-            b -> { st.hudKeystrokes = !st.hudKeystrokes; st.saveToDisk(); rebuildWidgets(); }
-        ).bounds(c1, bodyY + 75, colW, 20).build());
-
-        addRenderableWidget(Button.builder(
-            Component.literal("Durabilité Armure : " + onOff(st.hudArmor)),
-            b -> { st.hudArmor = !st.hudArmor; st.saveToDisk(); rebuildWidgets(); }
-        ).bounds(c2, bodyY + 75, colW, 20).build());
-
-        // Theme quick selector row synced with KZ-Luncher!
-        int ty = bodyY + 112;
-        int tw = (panelW - 34) / 6;
-        String[][] themes = {
-            {"aurora", "KZ CARBON", "22c55e", "141a17", "Carbon"},
-            {"crimson", "CRIMSON", "e11d48", "1d1318", "Crimson"},
-            {"emerald", "COBALT", "3b82f6", "131b2e", "Cobalt"},
-            {"nebula", "AMBER", "f59e0b", "1f1911", "Amber"},
-            {"frost", "MONO", "e4e4e7", "17191f", "Mono"},
-            {"cozy", "COZY", "f9a8d4", "2a2032", "Cozy"}
+        record ModDef(String icon, String name, int cat, BooleanSupplier state, Runnable toggle) {}
+        ModDef[] allMods = {
+            new ModDef("⚡", "FPS", 1, () -> st.hudFps, () -> st.hudFps = !st.hudFps),
+            new ModDef("🖱", "CPS", 1, () -> st.hudCps, () -> st.hudCps = !st.hudCps),
+            new ModDef("⌨", "Key Strokes", 1, () -> st.hudKeystrokes, () -> st.hudKeystrokes = !st.hudKeystrokes),
+            new ModDef("🧭", "Coordinates", 1, () -> st.hudCoords, () -> st.hudCoords = !st.hudCoords),
+            new ModDef("🛡", "Armor Status", 1, () -> st.hudArmor, () -> st.hudArmor = !st.hudArmor),
+            new ModDef("🧪", "Potion Effects", 1, () -> st.modPotionHud, () -> st.modPotionHud = !st.modPotionHud),
+            new ModDef("🏃", "Toggle Sprint", 2, () -> st.modToggleSprint, () -> st.modToggleSprint = !st.modToggleSprint),
+            new ModDef("✦", "KZ Watermark", 1, () -> st.hudWatermark, () -> st.hudWatermark = !st.hudWatermark),
+            new ModDef("⇄", "HUD à Droite", 2, () -> st.hudRightSide, () -> st.hudRightSide = !st.hudRightSide)
         };
+
+        int cols = 3;
+        int gap = 6;
+        int cardW = (cw - gap * (cols - 1)) / cols;
+        int cardH = 32;
+        int startY = cy + 24;
+        int idx = 0;
+
+        for (ModDef m : allMods) {
+            if (modCategory != 0 && m.cat() != modCategory) continue;
+            int col = idx % cols;
+            int row = idx / cols;
+            addRenderableWidget(new LunarModCard(
+                cx + col * (cardW + gap),
+                startY + row * (cardH + gap),
+                cardW,
+                cardH,
+                m.icon(),
+                m.name(),
+                m.state().getAsBoolean(),
+                () -> {
+                    m.toggle().run();
+                    st.saveToDisk();
+                    rebuildWidgets();
+                }
+            ));
+            idx++;
+        }
+    }
+
+    private void buildCosmeticsGrid(int cx, int cy, int cw, KzState st) {
+        boolean hasPlayer = Minecraft.getInstance().player != null;
+        int gridW = hasPlayer ? (cw - 104) : cw;
+        int cols = 2;
+        int gap = 6;
+        int cardW = (gridW - gap) / cols;
+        int cardH = 30;
+
+        String[][] slots = {
+            {"cape", "🧣", "Cape"},
+            {"wings", "🦋", "Ailes"},
+            {"hat", "👑", "Tête"},
+            {"face", "🕶", "Visage"},
+            {"outfit", "⚔", "Style / Dos"},
+            {"aura", "✧", "Aura"}
+        };
+
+        for (int i = 0; i < slots.length; i++) {
+            final String slotKey = slots[i][0];
+            final String icon = slots[i][1];
+            final String title = slots[i][2];
+            boolean equipped = !st.equipped.getOrDefault(slotKey, "").isEmpty();
+            String label = title + ": " + st.getCosmeticLabel(slotKey);
+            int col = i % cols;
+            int row = i / cols;
+            addRenderableWidget(new LunarModCard(
+                cx + col * (cardW + gap),
+                cy + row * (cardH + gap),
+                cardW,
+                cardH,
+                icon,
+                label,
+                equipped,
+                () -> {
+                    st.cycleCosmetic(slotKey);
+                    rebuildWidgets();
+                }
+            ));
+        }
+
+        // Cosmetic Accent Color Swatches below the 6 cards
+        int[] palette = {0x22C55E, 0xE11D48, 0x3B82F6, 0xF59E0B, 0xF9A8D4, 0xA855F7, 0xFFFFFF};
+        int swY = cy + 3 * (cardH + gap) + 18;
+        for (int i = 0; i < palette.length; i++) {
+            final int colRgb = palette[i];
+            addRenderableWidget(new ColorSwatchButton(
+                cx + i * 24, swY, 20, 18, colRgb, (st.cosmeticRgb & 0xFFFFFF) == colRgb,
+                () -> {
+                    st.cosmeticRgb = colRgb;
+                    st.saveToDisk();
+                    rebuildWidgets();
+                }
+            ));
+        }
+
+        addRenderableWidget(new KzLunarButton(
+            cx + palette.length * 24 + 6, swY, 78, 18,
+            "TOUT RETIRER", false,
+            () -> {
+                for (String s : KzState.CATALOG.keySet()) st.equipped.put(s, "");
+                st.saveToDisk();
+                rebuildWidgets();
+            }
+        ));
+    }
+
+    private void buildSoloLiveGrid(int cx, int cy, int cw) {
+        boolean solo = Minecraft.getInstance().getSingleplayerServer() != null;
+        int cols = 3;
+        int gap = 6;
+        int cardW = (cw - gap * (cols - 1)) / cols;
+        int cardH = 30;
+
+        Object[][] actions = {
+            {"☀", "Mettre le Jour", true, (Runnable) () -> KzLiveSoloActions.setDayTime(1000L, "Heure : Jour !")},
+            {"☾", "Mettre la Nuit", true, (Runnable) () -> KzLiveSoloActions.setDayTime(13000L, "Heure : Nuit !")},
+            {"☁", "Temps Clair", true, (Runnable) KzLiveSoloActions::clearWeather},
+            {"⚔", "Mode Survie", true, (Runnable) () -> KzLiveSoloActions.setGameMode(0)},
+            {"✦", "Mode Créatif", true, (Runnable) () -> KzLiveSoloActions.setGameMode(1)},
+            {"👁", "Spectateur", true, (Runnable) () -> KzLiveSoloActions.setGameMode(3)},
+            {"❤", "Soigner 20❤", true, (Runnable) KzLiveSoloActions::healPlayer},
+            {"★", "+30 Niveaux XP", true, (Runnable) () -> KzLiveSoloActions.addXpLevels(30)},
+            {"🛡", "KeepInventory", KzLiveSoloActions.getKeepInventory(), (Runnable) () -> { KzLiveSoloActions.toggleKeepInventory(); rebuildWidgets(); }},
+            {"⟳", "Cycle Jour", KzLiveSoloActions.getDaylightCycle(), (Runnable) () -> { KzLiveSoloActions.toggleDaylightCycle(); rebuildWidgets(); }},
+            {"💥", "MobGriefing", KzLiveSoloActions.getMobGriefing(), (Runnable) () -> { KzLiveSoloActions.toggleMobGriefing(); rebuildWidgets(); }},
+            {"🗺", "Mode Aventure", true, (Runnable) () -> KzLiveSoloActions.setGameMode(2)}
+        };
+
+        for (int i = 0; i < actions.length; i++) {
+            int col = i % cols;
+            int row = i / cols;
+            LunarModCard card = new LunarModCard(
+                cx + col * (cardW + gap),
+                cy + row * (cardH + gap),
+                cardW,
+                cardH,
+                (String) actions[i][0],
+                (String) actions[i][1],
+                (Boolean) actions[i][2],
+                (Runnable) actions[i][3]
+            );
+            card.active = solo;
+            addRenderableWidget(card);
+        }
+    }
+
+    private void buildThemesGrid(int cx, int cy, int cw, KzState st) {
+        String[][] themes = {
+            {"aurora", "KZ CARBON", "22c55e", "141a17", "KZ Carbon (Vert)"},
+            {"crimson", "CRIMSON", "e11d48", "1d1318", "Crimson (Rouge)"},
+            {"emerald", "COBALT", "3b82f6", "131b2e", "Cobalt (Bleu)"},
+            {"nebula", "AMBER", "f59e0b", "1f1911", "Amber (Or)"},
+            {"frost", "MONO", "e4e4e7", "17191f", "Monochrome"},
+            {"cozy", "COZY", "f9a8d4", "2a2032", "Cozy Pastel"}
+        };
+        int cols = 2;
+        int gap = 8;
+        int cardW = (cw - gap) / cols;
+        int cardH = 36;
         for (int i = 0; i < themes.length; i++) {
             final String[] t = themes[i];
             int accent = Integer.parseInt(t[2], 16);
             int surf = Integer.parseInt(t[3], 16);
-            addRenderableWidget(Button.builder(
-                Component.literal((st.theme.equals(t[0]) ? "★ " : "") + t[4]),
-                b -> { st.applyThemePreset(t[0], t[1], accent, surf); rebuildWidgets(); }
-            ).bounds(px + 12 + i * (tw + 2), ty, tw, 18).build());
-        }
-    }
-
-    private void buildCosmeticsTab(int px, int bodyY, int panelW, KzState st) {
-        boolean hasPlayer = Minecraft.getInstance().player != null;
-        int listW = hasPlayer ? (panelW - 134) : (panelW - 24);
-        int bx = px + 12;
-
-        String[][] slots = {
-            {"cape", "Cape"},
-            {"wings", "Ailes"},
-            {"hat", "Tête"},
-            {"face", "Visage"},
-            {"outfit", "Style/Dos"},
-            {"aura", "Aura"}
-        };
-        for (int i = 0; i < slots.length; i++) {
-            final String slotKey = slots[i][0];
-            final String slotTitle = slots[i][1];
-            addRenderableWidget(Button.builder(
-                Component.literal(slotTitle + " : " + st.getCosmeticLabel(slotKey)),
-                b -> { st.cycleCosmetic(slotKey); rebuildWidgets(); }
-            ).bounds(bx, bodyY + i * 23, listW, 20).build());
-        }
-    }
-
-    private void buildSoloCommandsTab(int px, int bodyY, int panelW, KzState st) {
-        boolean solo = Minecraft.getInstance().getSingleplayerServer() != null;
-        int colW = (panelW - 32) / 3;
-        int c1 = px + 12;
-        int c2 = c1 + colW + 4;
-        int c3 = c2 + colW + 4;
-
-        Button bDay = Button.builder(Component.literal("☀ Mettre le Jour"), b -> KzLiveSoloActions.setDayTime(1000L, "Heure : Jour !"))
-            .bounds(c1, bodyY, colW, 20).build();
-        Button bNight = Button.builder(Component.literal("☾ Mettre la Nuit"), b -> KzLiveSoloActions.setDayTime(13000L, "Heure : Nuit !"))
-            .bounds(c2, bodyY, colW, 20).build();
-        Button bWeather = Button.builder(Component.literal("☁ Temps Clair"), b -> KzLiveSoloActions.clearWeather())
-            .bounds(c3, bodyY, colW, 20).build();
-
-        Button bSurv = Button.builder(Component.literal("Mode Survie"), b -> KzLiveSoloActions.setGameMode(0))
-            .bounds(c1, bodyY + 25, colW, 20).build();
-        Button bCrea = Button.builder(Component.literal("Mode Créatif"), b -> KzLiveSoloActions.setGameMode(1))
-            .bounds(c2, bodyY + 25, colW, 20).build();
-        Button bSpec = Button.builder(Component.literal("Mode Spectateur"), b -> KzLiveSoloActions.setGameMode(3))
-            .bounds(c3, bodyY + 25, colW, 20).build();
-
-        Button bHeal = Button.builder(Component.literal("❤ Soigner + Faim"), b -> KzLiveSoloActions.healPlayer())
-            .bounds(c1, bodyY + 50, colW, 20).build();
-        Button bXp = Button.builder(Component.literal("✦ +30 Niveaux XP"), b -> KzLiveSoloActions.addXpLevels(30))
-            .bounds(c2, bodyY + 50, colW, 20).build();
-        Button bKeep = Button.builder(
-            Component.literal("KeepInv : " + (KzLiveSoloActions.getKeepInventory() ? "ON" : "OFF")),
-            b -> { KzLiveSoloActions.toggleKeepInventory(); rebuildWidgets(); }
-        ).bounds(c3, bodyY + 50, colW, 20).build();
-
-        Button bDayCycle = Button.builder(
-            Component.literal("Cycle Jour : " + (KzLiveSoloActions.getDaylightCycle() ? "ON" : "OFF")),
-            b -> { KzLiveSoloActions.toggleDaylightCycle(); rebuildWidgets(); }
-        ).bounds(c1, bodyY + 75, colW, 20).build();
-        Button bMobGrief = Button.builder(
-            Component.literal("MobGrief : " + (KzLiveSoloActions.getMobGriefing() ? "ON" : "OFF")),
-            b -> { KzLiveSoloActions.toggleMobGriefing(); rebuildWidgets(); }
-        ).bounds(c2, bodyY + 75, colW, 20).build();
-        Button bAdv = Button.builder(Component.literal("Mode Aventure"), b -> KzLiveSoloActions.setGameMode(2))
-            .bounds(c3, bodyY + 75, colW, 20).build();
-
-        for (Button btn : new Button[]{bDay, bNight, bWeather, bSurv, bCrea, bSpec, bHeal, bXp, bKeep, bDayCycle, bMobGrief, bAdv}) {
-            btn.active = solo;
-            addRenderableWidget(btn);
+            boolean active = st.theme.equals(t[0]);
+            int col = i % cols;
+            int row = i / cols;
+            addRenderableWidget(new LunarModCard(
+                cx + col * (cardW + gap),
+                cy + row * (cardH + gap),
+                cardW,
+                cardH,
+                "●",
+                t[4],
+                active,
+                () -> {
+                    st.applyThemePreset(t[0], t[1], accent, surf);
+                    rebuildWidgets();
+                }
+            ));
         }
     }
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        // Subtle dark backdrop without heavy blur lag
-        g.fill(0, 0, this.width, this.height, 0x9606080B);
+        g.fill(0, 0, this.width, this.height, 0xA805070A);
     }
 
     @Override
@@ -218,47 +367,54 @@ public final class KzClientScreen extends Screen {
         renderBackground(g, mouseX, mouseY, partialTick);
 
         KzState st = KzState.INSTANCE;
-        int panelW = Math.min(430, this.width - 24);
-        int panelH = Math.min(266, this.height - 24);
-        int px = (this.width - panelW) / 2;
-        int py = (this.height - panelH) / 2;
+        int px = panelX();
+        int py = panelY();
+        int pw = panelW();
+        int ph = panelH();
+        int sideW = 104;
 
-        // Matte KZ-Luncher modal card
-        g.fill(px, py, px + panelW, py + panelH, st.surface(242));
-        g.renderOutline(px, py, panelW, panelH, st.accent(215));
-        g.fill(px, py, px + panelW, py + 3, st.accent(255));
+        // Main dark matte Lunar window shell
+        g.fill(px, py, px + pw, py + ph, 0xF4101218);
+        // Header bar
+        g.fill(px, py, px + pw, py + 30, 0xFA0B0D12);
+        g.fill(px, py + 30, px + pw, py + 31, 0x24FFFFFF);
+        // Left sidebar background
+        g.fill(px, py + 31, px + sideW + 14, py + ph, 0xF60C0E13);
+        g.fill(px + sideW + 14, py + 31, px + sideW + 15, py + ph, 0x1EFFFFFF);
+        // Outer crisp border with subtle top accent line
+        g.renderOutline(px, py, pw, ph, 0x38FFFFFF);
+        g.fill(px, py, px + pw, py + 2, st.accent(235));
 
-        // Header emblem + title + theme badge
-        g.fill(px + 12, py + 9, px + 28, py + 25, st.accent(55));
-        g.renderOutline(px + 12, py + 9, 16, 16, st.accent(220));
-        g.drawString(this.font, "K", px + 17, py + 13, st.accent(255), true);
-        g.drawString(this.font, "KZ-LUNCHER CLIENT  ·  " + st.themeLabel, px + 34, py + 13, 0xFFF9FAFB, true);
+        // Top-left mini KZ crest in header
+        g.blit(RenderType::guiTextured, CREST_TEX, px + 10, py + 6, 0f, 0f, 18, 18, 128, 128, 128, 128);
 
-        if (activeTab == 0) {
-            g.drawString(this.font, "Couleur d'accent (synchronisée avec KZ-Luncher) :", px + 12, py + 160, 0xFFA1A7B5, false);
-        } else if (activeTab == 1 && Minecraft.getInstance().player != null) {
-            // Live 3D Player Doll box on the right
-            int boxX1 = px + panelW - 112;
-            int boxY1 = py + 60;
-            int boxX2 = px + panelW - 12;
-            int boxY2 = py + 196;
-            g.fill(boxX1, boxY1, boxX2, boxY2, 0x88090B0E);
-            g.renderOutline(boxX1, boxY1, boxX2 - boxX1, boxY2 - boxY1, KzState.argb(120, st.accentRgb));
-            g.drawCenteredString(this.font, "Aperçu 3D (F5)", (boxX1 + boxX2) / 2, boxY1 + 5, 0xFFA1A7B5);
-            InventoryScreen.renderEntityInInventoryFollowsMouse(
-                g, boxX1 + 6, boxY1 + 16, boxX2 - 6, boxY2 - 6, 46, 0.0625F, mouseX, mouseY, Minecraft.getInstance().player
-            );
+        int contentX = px + sideW + 18;
+        int contentY = py + 38;
+        int contentW = pw - sideW - 26;
+
+        if (activeTab == 1) {
+            g.drawString(this.font, "Teinte des cosmétiques :", contentX, contentY + 112, 0xFF9CA3AF, false);
+            if (Minecraft.getInstance().player != null) {
+                int boxX1 = contentX + contentW - 96;
+                int boxY1 = contentY;
+                int boxX2 = contentX + contentW;
+                int boxY2 = contentY + 146;
+                g.fill(boxX1, boxY1, boxX2, boxY2, 0xCC0B0D12);
+                g.renderOutline(boxX1, boxY1, boxX2 - boxX1, boxY2 - boxY1, KzState.argb(130, st.accentRgb));
+                InventoryScreen.renderEntityInInventoryFollowsMouse(
+                    g, boxX1 + 6, boxY1 + 10, boxX2 - 6, boxY2 - 6, 44, 0.0625F, mouseX, mouseY, Minecraft.getInstance().player
+                );
+            }
         } else if (activeTab == 2 && Minecraft.getInstance().getSingleplayerServer() == null) {
-            g.drawCenteredString(
+            g.drawString(
                 this.font,
-                "Entre dans un monde Solo pour utiliser les actions en direct.",
-                px + panelW / 2,
-                py + 172,
-                0xFFFBBF24
+                "Entre dans un monde Solo pour exécuter ces commandes en direct.",
+                contentX,
+                py + ph - 22,
+                0xFFFBBF24,
+                false
             );
         }
-
-        g.drawString(this.font, "Raccourci : Shift Droit", px + 12, py + panelH - 21, 0xFF71717A, false);
 
         super.render(g, mouseX, mouseY, partialTick);
         KzHudRenderer.renderToast(g, this.font, this.width, st);
@@ -271,7 +427,180 @@ public final class KzClientScreen extends Screen {
         }
     }
 
-    private static String onOff(boolean v) {
-        return v ? "ACTIF" : "OFF";
+    // --- Custom Lunar UI Widgets ---
+
+    private static final class HeaderTabButton extends AbstractButton {
+        private final boolean selected;
+        private final Runnable onClick;
+
+        HeaderTabButton(int x, int y, int w, int h, String label, boolean selected, Runnable onClick) {
+            super(x, y, w, h, Component.literal(label));
+            this.selected = selected;
+            this.onClick = onClick;
+        }
+
+        @Override
+        public void onPress() { onClick.run(); }
+
+        @Override
+        protected void renderWidget(GuiGraphics g, int mx, int my, float pt) {
+            KzState st = KzState.INSTANCE;
+            boolean hov = isHoveredOrFocused();
+            int bg = selected ? 0xFF242936 : (hov ? 0xFF1A1E28 : 0xFF13161E);
+            int border = selected ? st.accent(225) : 0x2EFFFFFF;
+            g.fill(getX(), getY(), getX() + getWidth(), getY() + getHeight(), bg);
+            g.renderOutline(getX(), getY(), getWidth(), getHeight(), border);
+            Font f = Minecraft.getInstance().font;
+            String txt = getMessage().getString();
+            int fg = selected ? 0xFFFFFFFF : (hov ? 0xFFE5E7EB : 0xFF9CA3AF);
+            g.drawString(f, txt, getX() + (getWidth() - f.width(txt)) / 2, getY() + 5, fg, false);
+        }
+
+        @Override
+        protected void updateWidgetNarration(NarrationElementOutput out) { defaultButtonNarrationText(out); }
+    }
+
+    private static final class SidebarProfileButton extends AbstractButton {
+        private final boolean selected;
+        private final Runnable onClick;
+
+        SidebarProfileButton(int x, int y, int w, int h, String label, boolean selected, Runnable onClick) {
+            super(x, y, w, h, Component.literal(label));
+            this.selected = selected;
+            this.onClick = onClick;
+        }
+
+        @Override
+        public void onPress() { onClick.run(); }
+
+        @Override
+        protected void renderWidget(GuiGraphics g, int mx, int my, float pt) {
+            KzState st = KzState.INSTANCE;
+            boolean hov = isHoveredOrFocused();
+            int bg = selected ? 0xFF232733 : (hov ? 0xFF181B24 : 0xFF11131A);
+            int border = selected ? st.accent(200) : 0x22FFFFFF;
+            g.fill(getX(), getY(), getX() + getWidth(), getY() + getHeight(), bg);
+            g.renderOutline(getX(), getY(), getWidth(), getHeight(), border);
+            if (selected) {
+                g.fill(getX(), getY(), getX() + 2, getY() + getHeight(), st.accent(255));
+            }
+            Font f = Minecraft.getInstance().font;
+            g.drawString(f, getMessage().getString(), getX() + 7, getY() + 6, selected ? 0xFFFFFFFF : 0xFFB0B7C3, false);
+        }
+
+        @Override
+        protected void updateWidgetNarration(NarrationElementOutput out) { defaultButtonNarrationText(out); }
+    }
+
+    private static final class FilterPillButton extends AbstractButton {
+        private final boolean selected;
+        private final Runnable onClick;
+
+        FilterPillButton(int x, int y, int w, int h, String label, boolean selected, Runnable onClick) {
+            super(x, y, w, h, Component.literal(label));
+            this.selected = selected;
+            this.onClick = onClick;
+        }
+
+        @Override
+        public void onPress() { onClick.run(); }
+
+        @Override
+        protected void renderWidget(GuiGraphics g, int mx, int my, float pt) {
+            KzState st = KzState.INSTANCE;
+            boolean hov = isHoveredOrFocused();
+            int bg = selected ? st.accent(215) : (hov ? 0xFF252B3B : 0xFF1B202C);
+            int fg = selected ? 0xFF090B0E : 0xFFE5E7EB;
+            g.fill(getX(), getY(), getX() + getWidth(), getY() + getHeight(), bg);
+            Font f = Minecraft.getInstance().font;
+            String t = getMessage().getString();
+            g.drawString(f, t, getX() + (getWidth() - f.width(t)) / 2, getY() + 4, fg, false);
+        }
+
+        @Override
+        protected void updateWidgetNarration(NarrationElementOutput out) { defaultButtonNarrationText(out); }
+    }
+
+    /**
+     * Iconic Lunar Module Card: dark body, green outline when ON, crimson outline when OFF, right separator + gear.
+     */
+    private static final class LunarModCard extends AbstractButton {
+        private final String icon;
+        private final String title;
+        private final boolean enabledState;
+        private final Runnable onClick;
+
+        LunarModCard(int x, int y, int w, int h, String icon, String title, boolean enabledState, Runnable onClick) {
+            super(x, y, w, h, Component.literal(title));
+            this.icon = icon;
+            this.title = title;
+            this.enabledState = enabledState;
+            this.onClick = onClick;
+        }
+
+        @Override
+        public void onPress() {
+            if (this.active) onClick.run();
+        }
+
+        @Override
+        protected void renderWidget(GuiGraphics g, int mx, int my, float pt) {
+            boolean hov = isHoveredOrFocused() && this.active;
+            int x = getX();
+            int y = getY();
+            int w = getWidth();
+            int h = getHeight();
+
+            int bg = !this.active ? 0x8813151B : (hov ? 0xFF1E222D : 0xFF161922);
+            int border = !this.active
+                ? 0x33FFFFFF
+                : (enabledState ? (hov ? 0xFF4ADE80 : 0xFF22C55E) : (hov ? 0xFFFB7185 : 0xFFBE123C));
+
+            g.fill(x, y, x + w, y + h, bg);
+            g.renderOutline(x, y, w, h, border);
+
+            Font f = Minecraft.getInstance().font;
+            int cy = y + (h - 8) / 2;
+            g.drawString(f, icon, x + 7, cy, enabledState ? 0xFFE5E7EB : 0xFF9CA3AF, false);
+
+            // Truncate title cleanly if card is narrow
+            int maxTextW = w - 38;
+            String shown = f.plainSubstrByWidth(title, Math.max(20, maxTextW));
+            g.drawString(f, shown, x + 20, cy, !this.active ? 0xFF6B7280 : 0xFFD1D5DB, false);
+
+            // Right divider + gear/indicator just like Lunar Screenshot 2
+            int divX = x + w - 18;
+            g.fill(divX, y + 6, divX + 1, y + h - 6, 0x26FFFFFF);
+            g.drawString(f, "⚙", divX + 5, cy, enabledState ? 0xFF4ADE80 : 0xFF9CA3AF, false);
+        }
+
+        @Override
+        protected void updateWidgetNarration(NarrationElementOutput out) { defaultButtonNarrationText(out); }
+    }
+
+    private static final class ColorSwatchButton extends AbstractButton {
+        private final int rgb;
+        private final boolean selected;
+        private final Runnable onClick;
+
+        ColorSwatchButton(int x, int y, int w, int h, int rgb, boolean selected, Runnable onClick) {
+            super(x, y, w, h, Component.empty());
+            this.rgb = rgb;
+            this.selected = selected;
+            this.onClick = onClick;
+        }
+
+        @Override
+        public void onPress() { onClick.run(); }
+
+        @Override
+        protected void renderWidget(GuiGraphics g, int mx, int my, float pt) {
+            g.fill(getX(), getY(), getX() + getWidth(), getY() + getHeight(), 0xFF000000 | rgb);
+            int border = selected ? 0xFFFFFFFF : (isHoveredOrFocused() ? 0xB0FFFFFF : 0x44000000);
+            g.renderOutline(getX(), getY(), getWidth(), getHeight(), border);
+        }
+
+        @Override
+        protected void updateWidgetNarration(NarrationElementOutput out) { defaultButtonNarrationText(out); }
     }
 }

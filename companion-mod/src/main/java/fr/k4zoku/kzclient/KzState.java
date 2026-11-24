@@ -93,6 +93,9 @@ public final class KzState {
     public boolean hudCoords = true;
     public boolean hudKeystrokes = true;
     public boolean hudArmor = true;
+    public boolean modToggleSprint = true;
+    public boolean modPotionHud = true;
+    public String activeProfile = "Default";
 
     public final Map<String, String> equipped = new LinkedHashMap<>();
     public final List<ServerEntry> savedServers = new ArrayList<>();
@@ -208,6 +211,9 @@ public final class KzState {
                 if (hud.has("coords")) hudCoords = hud.get("coords").getAsBoolean();
                 if (hud.has("keystrokes")) hudKeystrokes = hud.get("keystrokes").getAsBoolean();
                 if (hud.has("armor")) hudArmor = hud.get("armor").getAsBoolean();
+                if (hud.has("toggle_sprint")) modToggleSprint = hud.get("toggle_sprint").getAsBoolean();
+                if (hud.has("potion_hud")) modPotionHud = hud.get("potion_hud").getAsBoolean();
+                if (hud.has("profile")) activeProfile = hud.get("profile").getAsString();
             }
 
             savedServers.clear();
@@ -276,6 +282,9 @@ public final class KzState {
             hud.addProperty("coords", hudCoords);
             hud.addProperty("keystrokes", hudKeystrokes);
             hud.addProperty("armor", hudArmor);
+            hud.addProperty("toggle_sprint", modToggleSprint);
+            hud.addProperty("potion_hud", modPotionHud);
+            hud.addProperty("profile", activeProfile);
             root.add("hud", hud);
 
             Files.writeString(p, GSON.toJson(root), StandardCharsets.UTF_8);
