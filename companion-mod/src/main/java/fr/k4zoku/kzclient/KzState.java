@@ -23,7 +23,6 @@ import java.util.Map;
  */
 public final class KzState {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    public static final KzState INSTANCE = new KzState();
 
     public record ServerEntry(String name, String address) {}
     public record CosmeticOption(String id, String label) {}
@@ -72,6 +71,8 @@ public final class KzState {
             new CosmeticOption("aura_sparks", "Orbite Voxels")
         ));
     }
+
+    public static final KzState INSTANCE = new KzState();
 
     public String theme = "aurora";
     public String themeLabel = "KZ CARBON";
