@@ -1,0 +1,343 @@
+package fr.k4zoku.kzclient;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.minecraft.client.Minecraft;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Shared live state synced with KZ-Luncher via config/kz-client-sync.json.
+ */
+public final class KzState {
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    public static final KzState INSTANCE = new KzState();
+
+    public record ServerEntry(String name, String address) {}
+    public record CosmeticOption(String id, String label) {}
+
+    public static final Map<String, List<CosmeticOption>> CATALOG = new LinkedHashMap<>();
+    static {
+        CATALOG.put("cape", List.of(
+            new CosmeticOption("", "Aucune"),
+            new CosmeticOption("cape_k4zoku_carbon", "Cape K4ZOKU Carbon"),
+            new CosmeticOption("cape_k4zoku_cyber", "Cape K4ZOKU Cyber"),
+            new CosmeticOption("cape_k4zoku_royal", "Cape Royale"),
+            new CosmeticOption("cape_k4zoku_cozy", "Cape Pastel"),
+            new CosmeticOption("cape_k4zoku_eclipse", "Cape Éclipse")
+        ));
+        CATALOG.put("wings", List.of(
+            new CosmeticOption("", "Aucunes"),
+            new CosmeticOption("wings_cyber", "Ailes Cyber K4ZOKU"),
+            new CosmeticOption("wings_dragon", "Ailes Dragon"),
+            new CosmeticOption("wings_angel", "Ailes Séraphin"),
+            new CosmeticOption("wings_phantom", "Ailes Fantôme")
+        ));
+        CATALOG.put("hat", List.of(
+            new CosmeticOption("", "Aucun"),
+            new CosmeticOption("hat_crown", "Couronne K4ZOKU"),
+            new CosmeticOption("hat_halo", "Halo Céleste"),
+            new CosmeticOption("hat_horns", "Cornes Oni"),
+            new CosmeticOption("hat_cat_ears", "Oreilles Néko"),
+            new CosmeticOption("hat_bandana", "Bandeau K4ZOKU")
+        ));
+        CATALOG.put("face", List.of(
+            new CosmeticOption("", "Aucun"),
+            new CosmeticOption("face_visor", "Visière Cyber"),
+            new CosmeticOption("face_shades", "Lunettes Pixel 3D"),
+            new CosmeticOption("face_mask", "Masque Tactique KZ"),
+            new CosmeticOption("face_blush", "Étoiles Pastel")
+        ));
+        CATALOG.put("outfit", List.of(
+            new CosmeticOption("", "Aucun"),
+            new CosmeticOption("outfit_hoodie_kz", "Katana K4ZOKU"),
+            new CosmeticOption("outfit_jacket_tech", "Épaulettes Cyber"),
+            new CosmeticOption("outfit_jersey_esport", "Écharpe K4ZOKU")
+        ));
+        CATALOG.put("aura", List.of(
+            new CosmeticOption("", "Aucune"),
+            new CosmeticOption("aura_ring", "Anneau d'Énergie"),
+            new CosmeticOption("aura_sparks", "Orbite Voxels")
+        ));
+    }
+
+    public String theme = "aurora";
+    public String themeLabel = "KZ CARBON";
+    public int accentRgb = 0x22C55E;
+    public int surfaceRgb = 0x141A17;
+    public int cosmeticRgb = 0x22C55E;
+    public String playerName = "Joueur";
+    public String accountUsername = "";
+    public String guildTag = "K4ZK";
+    public String customStatus = "/K4ZOKU";
+    public String status = "online";
+
+    public boolean hudEnabled = true;
+    public boolean hudRightSide = true;
+    public boolean hudWatermark = true;
+    public boolean hudFps = true;
+    public boolean hudCps = true;
+    public boolean hudCoords = true;
+    public boolean hudKeystrokes = true;
+    public boolean hudArmor = true;
+
+    public final Map<String, String> equipped = new LinkedHashMap<>();
+    public final List<ServerEntry> savedServers = new ArrayList<>();
+
+    private final Deque<Long> leftClicks = new ArrayDeque<>();
+    private final Deque<Long> rightClicks = new ArrayDeque<>();
+
+    private long lastLoadedMtime = -1L;
+    private int tickCounter = 0;
+    private String toastText = "";
+    private long toastUntilMs = 0L;
+
+    private KzState() {
+        for (String slot : CATALOG.keySet()) {
+            equipped.put(slot, "");
+        }
+    }
+
+    public Path getSyncPath() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.gameDirectory.toPath().resolve("config").resolve("kz-client-sync.json");
+    }
+
+    public void showToast(String message) {
+        this.toastText = message;
+        this.toastUntilMs = System.currentTimeMillis() + 3400L;
+    }
+
+    public String getActiveToast() {
+        if (toastText.isEmpty() || System.currentTimeMillis() > toastUntilMs) {
+            return "";
+        }
+        return toastText;
+    }
+
+    public void recordClick(int button) {
+        long now = System.currentTimeMillis();
+        if (button == 0) {
+            leftClicks.addLast(now);
+        } else if (button == 1) {
+            rightClicks.addLast(now);
+        }
+    }
+
+    public int getLeftCps() {
+        pruneClicks(leftClicks);
+        return leftClicks.size();
+    }
+
+    public int getRightCps() {
+        pruneClicks(rightClicks);
+        return rightClicks.size();
+    }
+
+    private void pruneClicks(Deque<Long> deque) {
+        long cutoff = System.currentTimeMillis() - 1000L;
+        while (!deque.isEmpty() && deque.peekFirst() < cutoff) {
+            deque.pollFirst();
+        }
+    }
+
+    public void onClientTick() {
+        tickCounter++;
+        if (tickCounter % 20 == 1) {
+            reloadIfChanged(false);
+        }
+    }
+
+    public void reloadIfChanged(boolean force) {
+        try {
+            Path p = getSyncPath();
+            if (!Files.exists(p)) {
+                return;
+            }
+            long mtime = Files.getLastModifiedTime(p).toMillis();
+            if (!force && mtime == lastLoadedMtime) {
+                return;
+            }
+            lastLoadedMtime = mtime;
+            String raw = Files.readString(p, StandardCharsets.UTF_8);
+            JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+
+            if (root.has("theme")) theme = root.get("theme").getAsString();
+            if (root.has("theme_label")) themeLabel = root.get("theme_label").getAsString();
+            if (root.has("accent_hex")) accentRgb = parseHexColor(root.get("accent_hex").getAsString(), 0x22C55E);
+            if (root.has("surface_hex")) surfaceRgb = parseHexColor(root.get("surface_hex").getAsString(), 0x141A17);
+            if (root.has("player_name")) playerName = root.get("player_name").getAsString();
+            if (root.has("account_username")) accountUsername = root.get("account_username").getAsString();
+            if (root.has("guild_tag")) guildTag = root.get("guild_tag").getAsString();
+            if (root.has("custom_status")) customStatus = root.get("custom_status").getAsString();
+            if (root.has("status")) status = root.get("status").getAsString();
+
+            if (root.has("cosmetics") && root.get("cosmetics").isJsonObject()) {
+                JsonObject cos = root.getAsJsonObject("cosmetics");
+                if (cos.has("color")) {
+                    cosmeticRgb = parseHexColor(cos.get("color").getAsString(), accentRgb);
+                }
+                if (cos.has("equipped") && cos.get("equipped").isJsonObject()) {
+                    JsonObject eq = cos.getAsJsonObject("equipped");
+                    for (String slot : CATALOG.keySet()) {
+                        equipped.put(slot, eq.has(slot) && !eq.get(slot).isJsonNull() ? eq.get(slot).getAsString() : "");
+                    }
+                }
+            }
+
+            if (root.has("hud") && root.get("hud").isJsonObject()) {
+                JsonObject hud = root.getAsJsonObject("hud");
+                if (hud.has("enabled")) hudEnabled = hud.get("enabled").getAsBoolean();
+                if (hud.has("right_side")) hudRightSide = hud.get("right_side").getAsBoolean();
+                if (hud.has("watermark")) hudWatermark = hud.get("watermark").getAsBoolean();
+                if (hud.has("fps")) hudFps = hud.get("fps").getAsBoolean();
+                if (hud.has("cps")) hudCps = hud.get("cps").getAsBoolean();
+                if (hud.has("coords")) hudCoords = hud.get("coords").getAsBoolean();
+                if (hud.has("keystrokes")) hudKeystrokes = hud.get("keystrokes").getAsBoolean();
+                if (hud.has("armor")) hudArmor = hud.get("armor").getAsBoolean();
+            }
+
+            savedServers.clear();
+            if (root.has("saved_servers") && root.get("saved_servers").isJsonArray()) {
+                for (JsonElement el : root.getAsJsonArray("saved_servers")) {
+                    if (el.isJsonObject()) {
+                        JsonObject s = el.getAsJsonObject();
+                        String n = s.has("name") ? s.get("name").getAsString() : "Serveur";
+                        String a = s.has("address") ? s.get("address").getAsString() : "";
+                        if (!a.isBlank()) {
+                            savedServers.add(new ServerEntry(n, a));
+                        }
+                    }
+                }
+            }
+
+            if (root.has("live_commands_queue") && root.get("live_commands_queue").isJsonArray()) {
+                JsonArray queue = root.getAsJsonArray("live_commands_queue");
+                if (!queue.isEmpty() && Minecraft.getInstance().getSingleplayerServer() != null) {
+                    int executed = KzLiveSoloActions.drainQueue(queue);
+                    root.add("live_commands_queue", new JsonArray());
+                    Files.writeString(p, GSON.toJson(root), StandardCharsets.UTF_8);
+                    lastLoadedMtime = Files.getLastModifiedTime(p).toMillis();
+                    if (executed > 0) {
+                        showToast("KZ-Luncher : " + executed + " action(s) appliquée(s) en direct !");
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void saveToDisk() {
+        try {
+            Path p = getSyncPath();
+            Files.createDirectories(p.getParent());
+            JsonObject root = new JsonObject();
+            if (Files.exists(p)) {
+                try {
+                    root = JsonParser.parseString(Files.readString(p, StandardCharsets.UTF_8)).getAsJsonObject();
+                } catch (Exception ignored) {
+                    root = new JsonObject();
+                }
+            }
+            root.addProperty("theme", theme);
+            root.addProperty("theme_label", themeLabel);
+            root.addProperty("accent_hex", String.format("#%06x", accentRgb & 0xFFFFFF));
+            root.addProperty("surface_hex", String.format("#%06x", surfaceRgb & 0xFFFFFF));
+
+            JsonObject cos = root.has("cosmetics") && root.get("cosmetics").isJsonObject()
+                ? root.getAsJsonObject("cosmetics") : new JsonObject();
+            cos.addProperty("color", String.format("#%06x", cosmeticRgb & 0xFFFFFF));
+            JsonObject eq = new JsonObject();
+            for (var entry : equipped.entrySet()) {
+                eq.addProperty(entry.getKey(), entry.getValue());
+            }
+            cos.add("equipped", eq);
+            root.add("cosmetics", cos);
+
+            JsonObject hud = new JsonObject();
+            hud.addProperty("enabled", hudEnabled);
+            hud.addProperty("right_side", hudRightSide);
+            hud.addProperty("watermark", hudWatermark);
+            hud.addProperty("fps", hudFps);
+            hud.addProperty("cps", hudCps);
+            hud.addProperty("coords", hudCoords);
+            hud.addProperty("keystrokes", hudKeystrokes);
+            hud.addProperty("armor", hudArmor);
+            root.add("hud", hud);
+
+            Files.writeString(p, GSON.toJson(root), StandardCharsets.UTF_8);
+            lastLoadedMtime = Files.getLastModifiedTime(p).toMillis();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void cycleCosmetic(String slot) {
+        List<CosmeticOption> opts = CATALOG.get(slot);
+        if (opts == null || opts.isEmpty()) return;
+        String cur = equipped.getOrDefault(slot, "");
+        int idx = 0;
+        for (int i = 0; i < opts.size(); i++) {
+            if (opts.get(i).id().equals(cur)) {
+                idx = (i + 1) % opts.size();
+                break;
+            }
+        }
+        equipped.put(slot, opts.get(idx).id());
+        saveToDisk();
+    }
+
+    public String getCosmeticLabel(String slot) {
+        String cur = equipped.getOrDefault(slot, "");
+        List<CosmeticOption> opts = CATALOG.get(slot);
+        if (opts != null) {
+            for (CosmeticOption opt : opts) {
+                if (opt.id().equals(cur)) return opt.label();
+            }
+        }
+        return cur.isEmpty() ? "Aucun" : cur;
+    }
+
+    public void applyThemePreset(String key, String label, int accent, int surface) {
+        this.theme = key;
+        this.themeLabel = label;
+        this.accentRgb = accent;
+        this.surfaceRgb = surface;
+        this.cosmeticRgb = accent;
+        saveToDisk();
+    }
+
+    public static int parseHexColor(String hex, int fallback) {
+        if (hex == null) return fallback;
+        String clean = hex.trim().replace("#", "");
+        if (clean.length() != 6) return fallback;
+        try {
+            return Integer.parseInt(clean, 16) & 0xFFFFFF;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    public static int argb(int alpha, int rgb) {
+        return ((alpha & 0xFF) << 24) | (rgb & 0xFFFFFF);
+    }
+
+    public int accent(int alpha) {
+        return argb(alpha, accentRgb);
+    }
+
+    public int surface(int alpha) {
+        return argb(alpha, surfaceRgb);
+    }
+}

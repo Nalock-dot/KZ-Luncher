@@ -88,6 +88,7 @@ class LauncherSettings:
     theme: str = "aurora"  # aurora | crimson | emerald | nebula | frost | cozy
     cozy_unlocked: bool = False
     performance_mode: bool = False
+    companion_mod: bool = True
     auto_jvm_tuning: bool = True
     high_priority: bool = False
     native_window_frame: bool = False

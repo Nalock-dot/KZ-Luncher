@@ -753,6 +753,67 @@ def test_stream_compatible_config_fixes_sodium_and_dynamic_fps(tmp_path: Path) -
     assert "maxShadowRenderDistance=8" in (inst_dir / "config" / "iris.properties").read_text(encoding="utf-8")
 
 
+def test_companion_mod_deployment_and_live_sync(tmp_path: Path) -> None:
+    import zipfile
+    from backend.companion import (
+        BUNDLED_COMPANION_JAR,
+        DEPLOYED_JAR_NAME,
+        ensure_companion_mod,
+        is_companion_installed,
+        queue_live_world_commands,
+        read_companion_cosmetics_back,
+        sync_companion_state,
+        sync_file_path,
+    )
+    from backend.cosmetics import CosmeticsLocker
+    from backend.profile import UserProfileManager
+
+    assert BUNDLED_COMPANION_JAR.exists()
+    with zipfile.ZipFile(BUNDLED_COMPANION_JAR) as zf:
+        names = set(zf.namelist())
+        assert "fabric.mod.json" in names
+        assert "kzclient.mixins.json" in names
+        assert "kz-client-refmap.json" in names
+        assert "fr/k4zoku/kzclient/KzClientScreen.class" in names
+        assert "fr/k4zoku/kzclient/KzCosmeticsLayer.class" in names
+
+    inst_dir = tmp_path / "fabric-inst"
+    note = ensure_companion_mod(inst_dir, "fabric", "1.21.4", enabled=True)
+    assert note is not None
+    assert is_companion_installed(inst_dir) is True
+    assert (inst_dir / "mods" / DEPLOYED_JAR_NAME).exists()
+
+    cfg = ConfigManager(root_dir=tmp_path / "root")
+    cfg.update_settings({"theme": "cozy"})
+    locker = CosmeticsLocker(cfg.root_dir)
+    locker.equip("wings_cyber")
+    locker.equip("hat_crown")
+    prof = UserProfileManager(cfg.root_dir)
+    prof.update_profile({"guild_tag": "K4ZK", "custom_status": "/K4ZOKU"})
+
+    synced = sync_companion_state(inst_dir, cfg, locker, prof)
+    assert synced["theme"] == "cozy"
+    assert synced["theme_label"] == "COZY"
+    assert synced["accent_hex"] == "#f9a8d4"
+    assert synced["cosmetics"]["equipped"]["wings"] == "wings_cyber"
+
+    queued = queue_live_world_commands(inst_dir, {"day_time": 1000, "heal_player": True, "keep_inventory": True})
+    assert len(queued) == 3
+    raw_sync = json.loads(sync_file_path(inst_dir).read_text(encoding="utf-8"))
+    assert len(raw_sync["live_commands_queue"]) == 3
+
+    # Simulate in-game RShift cosmetic change written back to kz-client-sync.json
+    raw_sync["cosmetics"]["equipped"]["hat"] = "hat_halo"
+    sync_file_path(inst_dir).write_text(json.dumps(raw_sync), encoding="utf-8")
+    assert read_companion_cosmetics_back(inst_dir, locker) is True
+    assert locker.equipped["hat"] == "hat_halo"
+
+    # Disabling companion mod renames to .disabled
+    off_note = ensure_companion_mod(inst_dir, "fabric", "1.21.4", enabled=False)
+    assert off_note is not None
+    assert is_companion_installed(inst_dir) is False
+
+
 
 
 

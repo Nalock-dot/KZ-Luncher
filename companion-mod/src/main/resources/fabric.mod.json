@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "kzclient",
+  "version": "${version}",
+  "name": "KZ-Luncher Client (K4ZOKU)",
+  "description": "Mod compagnon officiel KZ-Luncher : menus personnalisés aux couleurs du thème, HUD tactique, menu rapide RShift, cosmétiques 3D K4ZOKU et commandes Solo en direct.",
+  "authors": ["K4ZOKU", "KZ-Luncher"],
+  "contact": {
+    "homepage": "https://discord.com/invite/K4ZOKU"
+  },
+  "license": "MIT",
+  "icon": "assets/kzclient/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "fr.k4zoku.kzclient.KzClientMod"
+    ]
+  },
+  "mixins": [
+    "kzclient.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.4",
+    "java": ">=21"
+  }
+}

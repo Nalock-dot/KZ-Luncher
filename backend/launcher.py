@@ -35,7 +35,10 @@ from backend.mojang_api import (
     maven_artifact_key,
     maven_name_to_path,
 )
+from backend.companion import ensure_companion_mod, sync_companion_state
+from backend.cosmetics import CosmeticsLocker
 from backend.optimizer import compute_optimal_jvm_args, ensure_stream_compatible_config
+from backend.profile import UserProfileManager
 from backend.server_ping import parse_server_address
 
 LogCallback = Callable[[str], None]
@@ -242,10 +245,19 @@ def build_launch_command(
 class GameLauncher:
     """Coordinates file verification, Java resolution, playtime tracking, and crash diagnostics."""
 
-    def __init__(self, config: ConfigManager, instances: InstanceManager, auth: AuthManager | None = None) -> None:
+    def __init__(
+        self,
+        config: ConfigManager,
+        instances: InstanceManager,
+        auth: AuthManager | None = None,
+        cosmetics: CosmeticsLocker | None = None,
+        profile: UserProfileManager | None = None,
+    ) -> None:
         self.config = config
         self.instances = instances
         self.auth = auth or AuthManager(config)
+        self.cosmetics = cosmetics
+        self.profile = profile
         self.mojang = MojangClient(config.versions_dir, config.libraries_dir, config.assets_dir, config.cache_dir)
         self.active_process: subprocess.Popen[str] | None = None
 
@@ -378,6 +390,21 @@ class GameLauncher:
         if log_cb:
             for fix_note in stream_fixes:
                 log_cb(f"[KZ Stream-Fix] {fix_note}")
+        comp_note = ensure_companion_mod(
+            game_dir,
+            instance.loader,
+            instance.mc_version,
+            enabled=self.config.settings.companion_mod,
+        )
+        if comp_note and log_cb:
+            log_cb(f"[KZ Client] {comp_note}")
+        if (
+            self.config.settings.companion_mod
+            and instance.loader in ("fabric", "quilt")
+            and self.cosmetics is not None
+            and self.profile is not None
+        ):
+            sync_companion_state(game_dir, self.config, self.cosmetics, self.profile)
         started_monotonic = time.monotonic()
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         if self.config.settings.high_priority:

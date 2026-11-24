@@ -1466,6 +1466,8 @@ function renderSettings() {
   document.getElementById("set-height").value = s.resolution_height || 720;
   document.getElementById("set-fullscreen").checked = Boolean(s.fullscreen);
   document.getElementById("set-perf-mode").checked = Boolean(s.performance_mode);
+  const compSwitch = document.getElementById("set-companion-mod");
+  if (compSwitch) compSwitch.checked = s.companion_mod !== false;
   document.getElementById("set-minimize-launch").checked = Boolean(s.minimize_on_launch);
   document.getElementById("set-auto-jvm").checked = s.auto_jvm_tuning !== false;
   document.getElementById("set-high-priority").checked = Boolean(s.high_priority);
@@ -1925,19 +1927,23 @@ function populateWorldCheatsModal(data, { preserveForm = false } = {}) {
     document.getElementById("wc-fire").checked = data.fire_tick !== false;
   }
   const locked = Boolean(data.world_locked);
+  const liveReady = Boolean(data.companion_live);
+  const blocked = locked && !liveReady;
   const banner = document.getElementById("wc-lock-banner");
   const lockText = document.getElementById("wc-lock-text");
   if (banner && lockText) {
-    banner.style.borderColor = locked ? "rgba(255, 86, 86, 0.45)" : "rgba(67, 181, 129, 0.35)";
-    banner.style.background = locked ? "rgba(255, 86, 86, 0.12)" : "rgba(67, 181, 129, 0.08)";
-    lockText.style.color = locked ? "#ffb4b4" : "#b8f3d4";
-    lockText.textContent = locked
-      ? "Monde actuellement ouvert dans Minecraft ! Quitte ce monde (menu Solo), clique sur Actualiser, puis applique les commandes."
-      : "Monde fermé — prêt à modifier level.dat (entre ensuite dans le monde pour voir l'effet).";
+    banner.style.borderColor = blocked ? "rgba(255, 86, 86, 0.45)" : "rgba(67, 181, 129, 0.35)";
+    banner.style.background = blocked ? "rgba(255, 86, 86, 0.12)" : "rgba(67, 181, 129, 0.08)";
+    lockText.style.color = blocked ? "#ffb4b4" : "#b8f3d4";
+    lockText.textContent = liveReady
+      ? "KZ-Client actif en jeu ! Tes boutons et règles s'appliquent EN DIRECT dans ton monde Solo sans le quitter."
+      : blocked
+        ? "Monde actuellement ouvert sans KZ-Client ! Quitte ce monde (menu Solo), clique sur Actualiser, puis applique."
+        : "Monde fermé — prêt à modifier level.dat (entre ensuite dans le monde pour voir l'effet).";
   }
   for (const id of ["btn-wc-day", "btn-wc-night", "btn-wc-clear-weather", "btn-wc-heal", "btn-wc-xp", "btn-save-world-cheats"]) {
     const btn = document.getElementById(id);
-    if (btn) btn.disabled = locked;
+    if (btn) btn.disabled = blocked;
   }
   const stats = document.getElementById("wc-player-stats");
   if (stats) {
@@ -2342,6 +2348,10 @@ window.onBackendEvent = (eventName, payload) => {
     updateGlobalStatus("idle", state.settings.language === "en" ? "Ready" : "Prêt");
     document.getElementById("launch-progress-wrap").classList.add("hidden");
     if (payload.instances) state.instances = payload.instances;
+    if (payload.cosmetics) {
+      state.cosmetics = payload.cosmetics;
+      syncCosmeticsTo3D();
+    }
     renderAll();
     if (payload.diagnosis) {
       document.getElementById("crash-title").textContent = payload.diagnosis.title;
@@ -2381,6 +2391,10 @@ window.onBackendEvent = (eventName, payload) => {
     document.getElementById("launch-progress-wrap").classList.add("hidden");
     updateGlobalStatus("idle", "Prêt");
     if (payload.instances) state.instances = payload.instances;
+    if (payload.cosmetics) {
+      state.cosmetics = payload.cosmetics;
+      syncCosmeticsTo3D();
+    }
     renderAll();
     if (state.managedInstanceId === payload.instance_id) refreshInstanceMods(payload.instance_id);
     const n = (payload.updated || []).length;
@@ -3137,6 +3151,7 @@ function setupEvents() {
       resolution_height: Number(document.getElementById("set-height").value),
       fullscreen: document.getElementById("set-fullscreen").checked,
       performance_mode: document.getElementById("set-perf-mode").checked,
+      companion_mod: document.getElementById("set-companion-mod")?.checked ?? true,
       minimize_on_launch: document.getElementById("set-minimize-launch").checked,
       auto_jvm_tuning: document.getElementById("set-auto-jvm").checked,
       high_priority: document.getElementById("set-high-priority").checked,

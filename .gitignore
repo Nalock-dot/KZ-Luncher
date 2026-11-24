@@ -6,6 +6,9 @@ __pycache__/
 venv/
 dist/
 build/
+.gradle/
+companion-mod/.gradle/
+companion-mod/build/
 *.spec
 .DS_Store
 Thumbs.db

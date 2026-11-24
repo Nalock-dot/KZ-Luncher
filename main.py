@@ -19,6 +19,12 @@ from typing import Any
 import webview
 
 from backend.auth import AuthManager
+from backend.companion import (
+     is_companion_installed,
+    queue_live_world_commands,
+    read_companion_cosmetics_back,
+    sync_companion_state,
+)
 from backend.config import JVM_PRESETS, ConfigManager, get_system_info
 from backend.cosmetics import CosmeticsLocker
 from backend.discord_rpc import DiscordRPC, update_presence_async
@@ -26,6 +32,7 @@ from backend.instances import InstanceManager
 from backend.java_manager import detect_java_installations, install_temurin_jre
 from backend.launcher import GameLauncher
 from backend.modpacks import export_instance_mrpack, install_modrinth_modpack, install_mrpack_file
+from backend.nbt import is_world_locked
 from backend.modrinth import (
     check_and_update_mods,
     install_fps_boost_pack,
@@ -65,7 +72,13 @@ class LauncherAPI:
         self.skins = SkinWardrobe(self.config.root_dir)
         self.cosmetics = CosmeticsLocker(self.config.root_dir)
         self.profile = UserProfileManager(self.config.root_dir)
-        self.game_launcher = GameLauncher(self.config, self.instances, self.auth)
+        self.game_launcher = GameLauncher(
+            self.config,
+            self.instances,
+            self.auth,
+            cosmetics=self.cosmetics,
+            profile=self.profile,
+        )
         self.discord = DiscordRPC(self.config.settings.discord_app_id)
         self._window: webview.Window | None = None
         self._launching = False
@@ -158,8 +171,19 @@ class LauncherAPI:
             "auto_launch_instance": self._auto_launch_instance,
         }
 
+    def _sync_companion_all(self) -> None:
+        """Push live theme, profile, servers, and cosmetics to all Fabric/Quilt instances."""
+        if not self.config.settings.companion_mod:
+            return
+        for inst in self.instances.instances:
+            if inst.loader in ("fabric", "quilt"):
+                gdir = self.instances.instance_game_dir(inst.id)
+                if gdir.exists():
+                    sync_companion_state(gdir, self.config, self.cosmetics, self.profile)
+
     def update_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
         updated = self.config.update_settings(updates)
+        self._sync_companion_all()
         self.discord.set_client_id(updated.discord_app_id)
         if updated.discord_rpc and updated.discord_app_id:
             update_presence_async(self.discord, "Dans le menu", f"KZ-Luncher v{APP_VERSION}")
@@ -405,10 +429,24 @@ class LauncherAPI:
         return self.instances.list_worlds(instance_id)
 
     def get_world_cheats(self, instance_id: str, world_folder: str) -> dict[str, Any]:
-        return self.instances.get_world_cheats(instance_id, world_folder)
+        data = self.instances.get_world_cheats(instance_id, world_folder)
+        gdir = self.instances.instance_game_dir(instance_id)
+        data["companion_live"] = bool(is_companion_installed(gdir) and data.get("world_locked"))
+        return data
 
     def save_world_cheats(self, instance_id: str, world_folder: str, updates: dict[str, Any]) -> dict[str, Any]:
-        return self.instances.save_world_cheats(instance_id, world_folder, updates)
+        gdir = self.instances.instance_game_dir(instance_id)
+        world_dir = gdir / "saves" / world_folder
+        if world_dir.exists() and is_world_locked(world_dir) and is_companion_installed(gdir):
+            queued = queue_live_world_commands(gdir, updates)
+            cur = self.instances.get_world_cheats(instance_id, world_folder)
+            cur["companion_live"] = True
+            cur["queued_live"] = True
+            cur["queued_actions"] = queued
+            return cur
+        res = self.instances.save_world_cheats(instance_id, world_folder, updates)
+        res["companion_live"] = False
+        return res
 
     def list_packs(self, instance_id: str, kind: str = "resourcepacks") -> list[dict[str, Any]]:
         return self.instances.list_packs(instance_id, kind)
@@ -511,22 +549,32 @@ class LauncherAPI:
         return self.cosmetics.get_state()
 
     def equip_cosmetic(self, item_id: str) -> dict[str, Any]:
-        return self.cosmetics.equip(item_id)
+        res = self.cosmetics.equip(item_id)
+        self._sync_companion_all()
+        return res
 
     def unequip_cosmetic_slot(self, slot: str) -> dict[str, Any]:
-        return self.cosmetics.unequip_slot(slot)
+        res = self.cosmetics.unequip_slot(slot)
+        self._sync_companion_all()
+        return res
 
     def clear_cosmetics(self) -> dict[str, Any]:
-        return self.cosmetics.clear_all()
+        res = self.cosmetics.clear_all()
+        self._sync_companion_all()
+        return res
 
     def set_cosmetics_color(self, hex_color: str) -> dict[str, Any]:
-        return self.cosmetics.set_color(hex_color)
+        res = self.cosmetics.set_color(hex_color)
+        self._sync_companion_all()
+        return res
 
     def save_cosmetics_preset(self, name: str) -> dict[str, Any]:
         return self.cosmetics.save_preset(name)
 
     def apply_cosmetics_preset(self, preset_id: str) -> dict[str, Any]:
-        return self.cosmetics.apply_preset(preset_id)
+        res = self.cosmetics.apply_preset(preset_id)
+        self._sync_companion_all()
+        return res
 
     def delete_cosmetics_preset(self, preset_id: str) -> dict[str, Any]:
         return self.cosmetics.delete_preset(preset_id)
@@ -536,7 +584,9 @@ class LauncherAPI:
         return self.profile.get_profile()
 
     def update_user_profile(self, updates: dict[str, Any]) -> dict[str, Any]:
-        return self.profile.update_profile(updates)
+        res = self.profile.update_profile(updates)
+        self._sync_companion_all()
+        return res
 
     def pick_profile_image_dialog(self, kind: str) -> dict[str, Any]:
         if not self._window:
@@ -818,6 +868,9 @@ class LauncherAPI:
     def _on_game_exit(self, code: int, diagnosis: dict[str, Any] | None) -> None:
         self._launching = False
         self._game_running = False
+        for inst in self.instances.instances:
+            if inst.loader in ("fabric", "quilt"):
+                read_companion_cosmetics_back(self.instances.instance_game_dir(inst.id), self.cosmetics)
         if self.config.settings.discord_rpc and self.config.settings.discord_app_id:
             update_presence_async(self.discord, "Dans le menu", f"KZ-Luncher v{APP_VERSION}")
         self._emit(
@@ -826,6 +879,7 @@ class LauncherAPI:
                 "code": code,
                 "diagnosis": diagnosis,
                 "instances": self.instances.list_instances(),
+                "cosmetics": self.cosmetics.get_state(),
             },
         )
 
