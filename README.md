@@ -2,10 +2,19 @@
 
 <p align="center">
   <img src="frontend/assets/icon.png" alt="Logo KZ-Luncher" width="96" /><br/>
-  <strong>Un launcher Minecraft moderne, rapide et open-source avec son propre mod compagnon en jeu (<code>KZ-Client</code>).</strong><br/>
-  Construit avec Python 3.12, Edge WebView2, Java 21 &amp; Fabric Loom 1.21.4.<br/>
+  <strong>Un launcher Minecraft natif en Rust, ultra-rapide et open-source, avec son propre mod compagnon en jeu (<code>KZ-Client</code>).</strong><br/>
+  Construit avec <strong>Rust</strong> (<code>tao</code> + <code>wry</code> Edge WebView2), Java 21 &amp; Fabric Loom 1.21.4 — avec compatibilité complète Python.<br/>
   <a href="https://discord.com/invite/K4ZOKU">Rejoindre le Discord K4ZOKU</a>
 </p>
+
+---
+
+## Architecture & Performances (Natif Rust)
+
+Le cœur desktop de **KZ-Luncher** est entièrement réécrit en **Rust natif** (`rust-launcher/`), embarquant directement l'interface HTML/CSS/JS et le mod compagnon `kz-client-1.21.4.jar` dans un seul binaire optimisé **`KZ-Luncher.exe`** :
+- **Démarrage instantané & empreinte minimale** — Zéro Python et zéro Node.js requis au lancement ; utilise Edge WebView2 natif de Windows (`tao` + `wry` + `rust-embed`).
+- **100 % rétro-compatible** — Lit et partage directement `%APPDATA%\.kz-luncher\` (comptes chiffrés Windows DPAPI, instances, mondes, skins, cosmétiques 3D et profil).
+- **Multi-threading natif** — Téléchargements Mojang & Modrinth vérifiés en SHA-1 en parallèle, ping serveur SLP concurrent, édition binaire NBT GZip (`level.dat`) pure Rust et Rich Presence Discord via Named Pipes Windows.
 
 ---
 
@@ -30,21 +39,28 @@ Déployé et synchronisé automatiquement en temps réel avec le launcher (`conf
 
 ## Démarrage rapide
 
-### Prérequis
-- **Windows 10 / 11** avec **Python 3.12+** (utilise Edge WebView2 natif)
-- *(Optionnel, uniquement pour recompiler le mod compagnon `companion-mod/`)* **JDK 21**
-
-### Installation & Lancement
+### 1. Version native Rust (recommandée — la plus rapide)
+Nécessite **Windows 10 / 11** et **Rust** (`cargo`) :
 ```bash
 git clone https://github.com/Nalock-dot/KZ-Luncher.git
-cd KZ-Luncher
+cd KZ-Luncher/rust-launcher
+cargo build --release
+```
+L'exécutable optimisé est généré dans `rust-launcher/target/release/KZ-Luncher.exe` (avec `WebView2Loader.dll` copié automatiquement à côté).
+Double-cliquez ensuite sur **`Lancer KZ-Luncher.bat`** (qui lance automatiquement la version Rust si compilée).
+
+### 2. Version Python (alternative)
+```bash
 pip install -r requirements.txt
 python main.py
 ```
-Ou double-cliquez directement sur **`Lancer KZ-Luncher.bat`** sous Windows.
 
 ### Lancer les tests automatisés
 ```bash
+# Tests natifs Rust (tous les modules + contrat complet frontend/API)
+cd rust-launcher && cargo test
+
+# Tests Python de référence
 python -m pytest tests -v
 ```
 
@@ -53,12 +69,6 @@ python -m pytest tests -v
 cd companion-mod
 ./gradlew build
 # Puis copier build/libs/kz-client-2.0.0.jar vers backend/resources/kz-client-1.21.4.jar
-```
-
-### Compiler un `.exe` autonome
-```bash
-pip install pyinstaller
-pyinstaller --noconsole --onefile --icon "frontend/assets/icon.ico" --add-data "frontend;frontend" --add-data "backend/resources;backend/resources" --name "KZ-Luncher" main.py
 ```
 
 ---

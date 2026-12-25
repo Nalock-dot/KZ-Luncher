@@ -9,6 +9,8 @@ build/
 .gradle/
 companion-mod/.gradle/
 companion-mod/build/
+target/
+rust-launcher/target/
 *.spec
 .DS_Store
 Thumbs.db

@@ -1,0 +1,1371 @@
+//! Multi-instance management, Fabric & Quilt loader integration, mods, worlds, packs & screenshots.
+
+use crate::http_util::get_json;
+use crate::nbt::{read_world_cheats, write_world_cheats};
+use crate::optimizer::merge_minecraft_options;
+use crate::security::{is_safe_filename, redact_sensitive_text, scan_mod_jar, JarScanResult};
+use base64::Engine;
+use chrono::{DateTime, Local};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::time::UNIX_EPOCH;
+use walkdir::WalkDir;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+pub const FABRIC_META_URL: &str = "https://meta.fabricmc.net/v2";
+pub const QUILT_META_URL: &str = "https://meta.quiltmc.org/v3";
+
+fn default_loader() -> String { "vanilla".to_string() }
+fn default_icon() -> String { "aurora".to_string() }
+fn default_accent() -> String { "#38bdf8".to_string() }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameInstance {
+    pub id: String,
+    pub name: String,
+    pub mc_version: String,
+    pub loader: String,
+    pub loader_version: String,
+    pub ram_mb: u32,
+    pub icon: String,
+    pub accent: String,
+    pub last_played: String,
+    pub playtime_seconds: u64,
+    pub modpack_source: String,
+}
+
+impl Default for GameInstance {
+    fn default() -> Self {
+        Self {
+            id: "default-vanilla".to_string(),
+            name: "Survie Vanilla".to_string(),
+            mc_version: "1.21.4".to_string(),
+            loader: default_loader(),
+            loader_version: String::new(),
+            ram_mb: 0,
+            icon: default_icon(),
+            accent: default_accent(),
+            last_played: String::new(),
+            playtime_seconds: 0,
+            modpack_source: String::new(),
+        }
+    }
+}
+
+pub fn slugify(name: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"[^a-zA-Z0-9_-]+").unwrap());
+    let lower = name.trim().to_ascii_lowercase();
+    let cleaned = re.replace_all(&lower, "-");
+    let trimmed = cleaned.trim_matches('-');
+    if trimmed.is_empty() {
+        "instance".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn extract_jar_icon(zf: &mut ZipArchive<File>, icon_ref: Option<&Value>) -> String {
+    let mut candidates: Vec<String> = Vec::new();
+    match icon_ref {
+        Some(Value::String(s)) if !s.trim().is_empty() => {
+            candidates.push(s.trim().trim_start_matches('/').to_string());
+        }
+        Some(Value::Object(map)) => {
+            for pref in ["64", "128", "48", "32", "256"] {
+                if let Some(Value::String(s)) = map.get(pref) {
+                    candidates.push(s.trim().trim_start_matches('/').to_string());
+                }
+            }
+            for v in map.values() {
+                if let Value::String(s) = v {
+                    candidates.push(s.trim().trim_start_matches('/').to_string());
+                }
+            }
+        }
+        _ => {}
+    }
+
+    for cand in candidates {
+        if !cand.to_ascii_lowercase().ends_with(".png") {
+            continue;
+        }
+        if let Ok(mut entry) = zf.by_name(&cand) {
+            if entry.size() == 0 || entry.size() > 262_144 {
+                continue;
+            }
+            let mut raw = Vec::new();
+            if entry.read_to_end(&mut raw).is_ok() && !raw.is_empty() {
+                return format!(
+                    "data:image/png;base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(raw)
+                );
+            }
+        }
+    }
+    String::new()
+}
+
+fn format_authors(raw: Option<&Value>) -> String {
+    match raw {
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            if t.is_empty() { "—".into() } else { t.into() }
+        }
+        Some(Value::Object(map)) => {
+            let names: Vec<String> = map
+                .keys()
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+                .take(2)
+                .collect();
+            if names.is_empty() { "—".into() } else { names.join(", ") }
+        }
+        Some(Value::Array(arr)) => {
+            let mut names = Vec::new();
+            for entry in arr {
+                if let Some(s) = entry.as_str() {
+                    if !s.trim().is_empty() {
+                        names.push(s.trim().to_string());
+                    }
+                } else if let Some(s) = entry.get("name").and_then(|v| v.as_str()) {
+                    if !s.trim().is_empty() {
+                        names.push(s.trim().to_string());
+                    }
+                }
+                if names.len() >= 2 {
+                    break;
+                }
+            }
+            if names.is_empty() { "—".into() } else { names.join(", ") }
+        }
+        _ => "—".into(),
+    }
+}
+
+pub fn inspect_mod_jar(jar_path: &Path) -> Value {
+    let fname = jar_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+    let stem = fname
+        .strip_suffix(".jar.disabled")
+        .or_else(|| fname.strip_suffix(".jar"))
+        .unwrap_or(&fname);
+    let fallback_name = {
+        let replaced = stem.replace(['_', '-'], " ");
+        let collapsed: Vec<&str> = replaced.split_whitespace().collect();
+        if collapsed.is_empty() { fname.clone() } else { collapsed.join(" ") }
+    };
+
+    let size_kb = fs::metadata(jar_path)
+        .map(|m| (m.len() / 1024).max(1))
+        .unwrap_or(1);
+
+    let mut display_name = fallback_name.clone();
+    let mut version = String::new();
+    let mut author = "—".to_string();
+    let mut description = String::new();
+    let mut environment = "both".to_string();
+    let mut icon_data_url = String::new();
+
+    if let Ok(file) = File::open(jar_path) {
+        if let Ok(mut zf) = ZipArchive::new(file) {
+            let names: HashSet<String> = (0..zf.len())
+                .filter_map(|i| zf.by_index(i).ok().map(|f| f.name().to_string()))
+                .collect();
+
+            if names.contains("fabric.mod.json") {
+                let mut buf = String::new();
+                let read_ok = zf
+                    .by_name("fabric.mod.json")
+                    .ok()
+                    .and_then(|mut f| f.read_to_string(&mut buf).ok())
+                    .is_some();
+                if read_ok {
+                    if let Ok(raw) = serde_json::from_str::<Value>(&buf) {
+                        if let Some(n) = raw.get("name").and_then(|v| v.as_str()) {
+                            if !n.trim().is_empty() {
+                                display_name = n.trim().to_string();
+                            }
+                        }
+                        if let Some(v) = raw.get("version").and_then(|v| v.as_str()) {
+                            version = v.trim().to_string();
+                        }
+                        author = format_authors(raw.get("authors"));
+                        if let Some(d) = raw.get("description").and_then(|v| v.as_str()) {
+                            let clean: Vec<&str> = d.split_whitespace().collect();
+                            description = clean.join(" ").chars().take(180).collect();
+                        }
+                        let env = raw
+                            .get("environment")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("*")
+                            .trim()
+                            .to_ascii_lowercase();
+                        environment = if env == "client" || env == "server" {
+                            env
+                        } else {
+                            "both".to_string()
+                        };
+                        icon_data_url = extract_jar_icon(&mut zf, raw.get("icon"));
+                    }
+                }
+            } else if names.contains("quilt.mod.json") {
+                let mut buf = String::new();
+                let read_ok = zf
+                    .by_name("quilt.mod.json")
+                    .ok()
+                    .and_then(|mut f| f.read_to_string(&mut buf).ok())
+                    .is_some();
+                if read_ok {
+                    if let Ok(raw) = serde_json::from_str::<Value>(&buf) {
+                        let ql = raw.get("quilt_loader");
+                        let md = ql.and_then(|q| q.get("metadata"));
+                        if let Some(n) = md.and_then(|m| m.get("name")).and_then(|v| v.as_str()) {
+                            if !n.trim().is_empty() {
+                                display_name = n.trim().to_string();
+                            }
+                        }
+                        if let Some(v) = ql.and_then(|q| q.get("version")).and_then(|v| v.as_str()) {
+                            version = v.trim().to_string();
+                        }
+                        author = format_authors(md.and_then(|m| m.get("contributors")));
+                        if let Some(d) = md.and_then(|m| m.get("description")).and_then(|v| v.as_str()) {
+                            let clean: Vec<&str> = d.split_whitespace().collect();
+                            description = clean.join(" ").chars().take(180).collect();
+                        }
+                        icon_data_url = extract_jar_icon(&mut zf, md.and_then(|m| m.get("icon")));
+                    }
+                }
+            } else {
+                let toml_name = ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"]
+                    .iter()
+                    .find(|c| names.contains(**c))
+                    .copied();
+                if let Some(tname) = toml_name {
+                    let mut text = String::new();
+                    if let Ok(mut f) = zf.by_name(tname) {
+                        let _ = f.read_to_string(&mut text);
+                    }
+                    let re_name = Regex::new(r#"displayName\s*=\s*"([^"]+)""#).unwrap();
+                    let re_ver = Regex::new(r#"version\s*=\s*"([^"]+)""#).unwrap();
+                    let re_auth = Regex::new(r#"authors\s*=\s*"([^"]+)""#).unwrap();
+                    let re_logo = Regex::new(r#"logoFile\s*=\s*"([^"]+)""#).unwrap();
+                    if let Some(c) = re_name.captures(&text) {
+                        display_name = c[1].trim().to_string();
+                    }
+                    if let Some(c) = re_ver.captures(&text) {
+                        if !c[1].contains("${") {
+                            version = c[1].trim().to_string();
+                        }
+                    }
+                    if let Some(c) = re_auth.captures(&text) {
+                        author = c[1].trim().to_string();
+                    }
+                    if let Some(c) = re_logo.captures(&text) {
+                        let logo_val = Value::String(c[1].to_string());
+                        icon_data_url = extract_jar_icon(&mut zf, Some(&logo_val));
+                    }
+                }
+            }
+        }
+    }
+
+    json!({
+        "filename": fname,
+        "enabled": fname.ends_with(".jar"),
+        "size_kb": size_kb,
+        "display_name": display_name,
+        "version": version,
+        "author": author,
+        "description": description,
+        "environment": environment,
+        "icon_data_url": icon_data_url,
+    })
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    for entry in WalkDir::new(src).into_iter().flatten() {
+        let rel = entry.path().strip_prefix(src).map_err(|e| e.to_string())?;
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        let target = dst.join(rel);
+        if entry.file_type().is_dir() {
+            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+        } else if entry.file_type().is_file() {
+            if let Some(p) = target.parent() {
+                fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            }
+            fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct InstanceManager {
+    pub instances_dir: PathBuf,
+}
+
+impl InstanceManager {
+    pub fn new(instances_dir: PathBuf) -> Self {
+        let _ = fs::create_dir_all(&instances_dir);
+        let mgr = Self { instances_dir };
+        mgr.ensure_default_instance();
+        mgr
+    }
+
+    fn instance_meta_path(&self, instance_id: &str) -> PathBuf {
+        self.instances_dir.join(instance_id).join("instance.json")
+    }
+
+    pub fn instance_game_dir(&self, instance_id: &str) -> PathBuf {
+        self.instances_dir.join(instance_id)
+    }
+
+    fn ensure_default_instance(&self) {
+        let has_any = fs::read_dir(&self.instances_dir)
+            .ok()
+            .map(|rd| {
+                rd.flatten()
+                    .any(|e| e.path().join("instance.json").is_file())
+            })
+            .unwrap_or(false);
+        if !has_any {
+            let _ = self.save_instance(&GameInstance::default());
+        }
+    }
+
+    fn unique_id(&self, name: &str) -> String {
+        let base_id = slugify(name);
+        let mut candidate = base_id.clone();
+        let mut counter = 2usize;
+        while self.instance_meta_path(&candidate).exists() {
+            candidate = format!("{base_id}-{counter}");
+            counter += 1;
+        }
+        candidate
+    }
+
+    pub fn all_instances_raw(&self) -> Vec<GameInstance> {
+        let mut dirs: Vec<PathBuf> = fs::read_dir(&self.instances_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.join("instance.json").is_file())
+            .collect();
+        dirs.sort();
+        dirs.into_iter()
+            .filter_map(|d| {
+                let txt = fs::read_to_string(d.join("instance.json")).ok()?;
+                serde_json::from_str::<GameInstance>(&txt).ok()
+            })
+            .collect()
+    }
+
+    fn load_custom_icon_data_url(&self, game_dir: &Path, icon_value: &str) -> String {
+        let Some(filename) = icon_value.strip_prefix("custom:") else {
+            return String::new();
+        };
+        if !is_safe_filename(filename) {
+            return String::new();
+        }
+        let path = game_dir.join(filename);
+        let Ok(raw) = fs::read(&path) else {
+            return String::new();
+        };
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("png")
+            .to_ascii_lowercase();
+        let mime = match ext.as_str() {
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            _ => "image/png",
+        };
+        format!(
+            "data:{mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(raw)
+        )
+    }
+
+    pub fn list_instances(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        for inst in self.all_instances_raw() {
+            let game_dir = self.instance_game_dir(&inst.id);
+            let mods_count = fs::read_dir(game_dir.join("mods"))
+                .ok()
+                .map(|rd| {
+                    rd.flatten()
+                        .filter(|e| {
+                            e.file_name()
+                                .to_string_lossy()
+                                .to_ascii_lowercase()
+                                .ends_with(".jar")
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            let rp_count = fs::read_dir(game_dir.join("resourcepacks"))
+                .ok()
+                .map(|rd| rd.flatten().count())
+                .unwrap_or(0);
+            let sh_count = fs::read_dir(game_dir.join("shaderpacks"))
+                .ok()
+                .map(|rd| rd.flatten().count())
+                .unwrap_or(0);
+
+            if let Ok(mut val) = serde_json::to_value(&inst) {
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("mods_count".into(), Value::from(mods_count));
+                    obj.insert("resourcepacks_count".into(), Value::from(rp_count));
+                    obj.insert("shaders_count".into(), Value::from(sh_count));
+                    obj.insert(
+                        "icon_data_url".into(),
+                        Value::from(self.load_custom_icon_data_url(&game_dir, &inst.icon)),
+                    );
+                }
+                out.push(val);
+            }
+        }
+        out
+    }
+
+    pub fn get_instance(&self, instance_id: &str) -> Option<GameInstance> {
+        let txt = fs::read_to_string(self.instance_meta_path(instance_id)).ok()?;
+        serde_json::from_str::<GameInstance>(&txt).ok()
+    }
+
+    pub fn save_instance(&self, inst: &GameInstance) -> Result<GameInstance, String> {
+        let game_dir = self.instance_game_dir(&inst.id);
+        for sub in ["mods", "resourcepacks", "shaderpacks", "screenshots", "saves"] {
+            let _ = fs::create_dir_all(game_dir.join(sub));
+        }
+        let meta_path = self.instance_meta_path(&inst.id);
+        let tmp = game_dir.join("instance.json.tmp");
+        let s = serde_json::to_string_pretty(inst).map_err(|e| e.to_string())?;
+        fs::write(&tmp, s).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &meta_path).map_err(|e| e.to_string())?;
+        Ok(inst.clone())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_instance(
+        &self,
+        name: &str,
+        mc_version: &str,
+        loader: &str,
+        icon: &str,
+        ram_mb: u32,
+        accent: &str,
+        loader_version: &str,
+        modpack_source: &str,
+    ) -> Result<Value, String> {
+        let candidate = self.unique_id(name);
+        let resolved_loader_version = if !loader_version.is_empty() {
+            loader_version.to_string()
+        } else if loader == "fabric" {
+            get_latest_fabric_loader(mc_version)?
+        } else if loader == "quilt" {
+            get_latest_quilt_loader(mc_version)?
+        } else {
+            String::new()
+        };
+
+        let inst = GameInstance {
+            id: candidate.clone(),
+            name: if name.trim().is_empty() {
+                candidate
+            } else {
+                name.trim().to_string()
+            },
+            mc_version: mc_version.to_string(),
+            loader: loader.to_string(),
+            loader_version: resolved_loader_version,
+            ram_mb,
+            icon: icon.to_string(),
+            accent: accent.to_string(),
+            last_played: String::new(),
+            playtime_seconds: 0,
+            modpack_source: modpack_source.to_string(),
+        };
+        self.save_instance(&inst)?;
+        let mut val = serde_json::to_value(&inst).unwrap_or_else(|_| json!({}));
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("mods_count".into(), Value::from(0));
+            obj.insert("icon_data_url".into(), Value::from(""));
+        }
+        Ok(val)
+    }
+
+    pub fn update_instance(
+        &self,
+        instance_id: &str,
+        updates: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        let Some(mut inst) = self.get_instance(instance_id) else {
+            return Err(format!("Instance introuvable : {instance_id}"));
+        };
+        if let Some(v) = updates.get("name").and_then(|v| v.as_str()) {
+            inst.name = v.to_string();
+        }
+        if let Some(v) = updates.get("ram_mb").and_then(|v| v.as_u64()) {
+            inst.ram_mb = v as u32;
+        }
+        if let Some(v) = updates.get("accent").and_then(|v| v.as_str()) {
+            inst.accent = v.to_string();
+        }
+        if let Some(v) = updates.get("icon").and_then(|v| v.as_str()) {
+            inst.icon = v.to_string();
+        }
+        self.save_instance(&inst)?;
+        Ok(serde_json::to_value(&inst).unwrap_or_else(|_| json!({})))
+    }
+
+    pub fn set_instance_custom_icon(
+        &self,
+        instance_id: &str,
+        image_path: &Path,
+    ) -> Result<Value, String> {
+        let Some(mut inst) = self.get_instance(instance_id) else {
+            return Err(format!("Instance introuvable : {instance_id}"));
+        };
+        if !image_path.exists() {
+            return Err(format!("Image introuvable : {}", image_path.display()));
+        }
+        let ext = image_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+            return Err("Format non supporté (utilise PNG, JPG ou WEBP).".to_string());
+        }
+        let game_dir = self.instance_game_dir(instance_id);
+        if let Ok(rd) = fs::read_dir(&game_dir) {
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().starts_with("custom_icon.") {
+                    let _ = fs::remove_file(e.path());
+                }
+            }
+        }
+        let dest_name = format!("custom_icon.{ext}");
+        fs::copy(image_path, game_dir.join(&dest_name)).map_err(|e| e.to_string())?;
+        inst.icon = format!("custom:{dest_name}");
+        self.save_instance(&inst)?;
+        Ok(serde_json::to_value(&inst).unwrap_or_else(|_| json!({})))
+    }
+
+    pub fn duplicate_instance(&self, instance_id: &str) -> Result<Value, String> {
+        let Some(src) = self.get_instance(instance_id) else {
+            return Err(format!("Instance introuvable : {instance_id}"));
+        };
+        let new_name = format!("{} (Copie)", src.name);
+        let new_id = self.unique_id(&new_name);
+        copy_dir_recursive(&self.instance_game_dir(instance_id), &self.instance_game_dir(&new_id))?;
+        let cloned = GameInstance {
+            id: new_id,
+            name: new_name,
+            mc_version: src.mc_version,
+            loader: src.loader,
+            loader_version: src.loader_version,
+            ram_mb: src.ram_mb,
+            icon: src.icon,
+            accent: src.accent,
+            last_played: String::new(),
+            playtime_seconds: 0,
+            modpack_source: src.modpack_source,
+        };
+        self.save_instance(&cloned)?;
+        Ok(serde_json::to_value(&cloned).unwrap_or_else(|_| json!({})))
+    }
+
+    pub fn add_playtime(&self, instance_id: &str, elapsed_seconds: u64) {
+        if elapsed_seconds == 0 {
+            return;
+        }
+        if let Some(mut inst) = self.get_instance(instance_id) {
+            inst.playtime_seconds += elapsed_seconds;
+            let _ = self.save_instance(&inst);
+        }
+    }
+
+    pub fn upgrade_to_fabric(&self, instance_id: &str) -> Result<GameInstance, String> {
+        let Some(mut inst) = self.get_instance(instance_id) else {
+            return Err(format!("Instance introuvable : {instance_id}"));
+        };
+        if inst.loader == "vanilla" {
+            inst.loader = "fabric".to_string();
+            inst.loader_version = get_latest_fabric_loader(&inst.mc_version)?;
+            self.save_instance(&inst)?;
+        }
+        Ok(inst)
+    }
+
+    pub fn delete_instance(&self, instance_id: &str) -> bool {
+        if self.all_instances_raw().len() <= 1 {
+            return false;
+        }
+        let target = self.instance_game_dir(instance_id);
+        if target.exists() {
+            let _ = fs::remove_dir_all(&target);
+            return true;
+        }
+        false
+    }
+
+    pub fn list_installed_mods(&self, instance_id: &str) -> Vec<Value> {
+        let mods_dir = self.instance_game_dir(instance_id).join("mods");
+        let Ok(rd) = fs::read_dir(&mods_dir) else {
+            return vec![];
+        };
+        let mut paths: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                n.ends_with(".jar") || n.ends_with(".jar.disabled")
+            })
+            .collect();
+        paths.sort_by(|a, b| {
+            let na = a.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+            let nb = b.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+            na.cmp(&nb)
+        });
+        paths.iter().map(|p| inspect_mod_jar(p)).collect()
+    }
+
+    pub fn toggle_mod(&self, instance_id: &str, filename: &str) -> bool {
+        if !is_safe_filename(filename) {
+            return false;
+        }
+        let mods_dir = self.instance_game_dir(instance_id).join("mods");
+        let src = mods_dir.join(filename);
+        if !src.exists() {
+            return false;
+        }
+        let dst = if let Some(stripped) = filename.strip_suffix(".disabled") {
+            mods_dir.join(stripped)
+        } else {
+            mods_dir.join(format!("{filename}.disabled"))
+        };
+        fs::rename(src, dst).is_ok()
+    }
+
+    pub fn delete_mod(&self, instance_id: &str, filename: &str) -> bool {
+        if !is_safe_filename(filename) {
+            return false;
+        }
+        let target = self.instance_game_dir(instance_id).join("mods").join(filename);
+        target.exists() && fs::remove_file(target).is_ok()
+    }
+
+    pub fn scan_instance_mods(&self, instance_id: &str) -> Vec<JarScanResult> {
+        let mods_dir = self.instance_game_dir(instance_id).join("mods");
+        let Ok(rd) = fs::read_dir(&mods_dir) else {
+            return vec![];
+        };
+        let mut jars: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jar"))
+            .collect();
+        jars.sort();
+        jars.iter().map(|p| scan_mod_jar(p)).collect()
+    }
+
+    // --- Worlds ---
+    pub fn list_worlds(&self, instance_id: &str) -> Vec<Value> {
+        let saves_dir = self.instance_game_dir(instance_id).join("saves");
+        let Ok(rd) = fs::read_dir(&saves_dir) else {
+            return vec![];
+        };
+        let mut dirs: Vec<(u64, PathBuf)> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .map(|p| {
+                let mtime = fs::metadata(&p)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                (mtime, p)
+            })
+            .collect();
+        dirs.sort_by(|a, b| b.0.cmp(&a.0));
+
+        dirs.into_iter()
+            .map(|(mtime_secs, entry)| {
+                let total_bytes: u64 = WalkDir::new(&entry)
+                    .into_iter()
+                    .flatten()
+                    .filter(|e| e.file_type().is_file())
+                    .filter_map(|e| e.metadata().ok().map(|m| m.len()))
+                    .sum();
+                let dt: DateTime<Local> = DateTime::<Local>::from(UNIX_EPOCH + std::time::Duration::from_secs(mtime_secs));
+                let size_mb = ((total_bytes as f64 / (1024.0 * 1024.0)) * 100.0).round() / 100.0;
+                json!({
+                    "folder": entry.file_name().unwrap_or_default().to_string_lossy(),
+                    "size_mb": size_mb,
+                    "last_modified": dt.format("%d/%m/%Y %H:%M").to_string(),
+                    "path": entry.to_string_lossy(),
+                })
+            })
+            .collect()
+    }
+
+    pub fn backup_world(&self, instance_id: &str, world_folder: &str) -> Result<Value, String> {
+        if !is_safe_filename(world_folder) {
+            return Err("Nom de monde invalide.".to_string());
+        }
+        let game_dir = self.instance_game_dir(instance_id);
+        let world_dir = game_dir.join("saves").join(world_folder);
+        if !world_dir.is_dir() {
+            return Err(format!("Monde introuvable : {world_folder}"));
+        }
+        let backups_dir = game_dir.join("backups");
+        fs::create_dir_all(&backups_dir).map_err(|e| e.to_string())?;
+        let stamp = Local::now().format("%Y%m%d_%H%M%S");
+        let zip_name = format!("{world_folder}_{stamp}.zip");
+        let zip_path = backups_dir.join(&zip_name);
+
+        let file = File::create(&zip_path).map_err(|e| e.to_string())?;
+        let mut zf = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for entry in WalkDir::new(&world_dir).into_iter().flatten() {
+            if entry.file_type().is_file() {
+                if let Ok(rel) = entry.path().strip_prefix(&world_dir) {
+                    let arc = format!(
+                        "{}/{}",
+                        world_folder,
+                        rel.to_string_lossy().replace('\\', "/")
+                    );
+                    if zf.start_file(arc, opts).is_ok() {
+                        if let Ok(bytes) = fs::read(entry.path()) {
+                            let _ = zf.write_all(&bytes);
+                        }
+                    }
+                }
+            }
+        }
+        zf.finish().map_err(|e| e.to_string())?;
+        let size_mb = fs::metadata(&zip_path)
+            .map(|m| ((m.len() as f64 / (1024.0 * 1024.0)) * 100.0).round() / 100.0)
+            .unwrap_or(0.0);
+        Ok(json!({
+            "filename": zip_name,
+            "path": zip_path.to_string_lossy(),
+            "size_mb": size_mb,
+        }))
+    }
+
+    pub fn delete_world(&self, instance_id: &str, world_folder: &str) -> bool {
+        if !is_safe_filename(world_folder) {
+            return false;
+        }
+        let world_dir = self.instance_game_dir(instance_id).join("saves").join(world_folder);
+        world_dir.is_dir() && fs::remove_dir_all(world_dir).is_ok()
+    }
+
+    pub fn get_world_cheats(&self, instance_id: &str, world_folder: &str) -> Result<Value, String> {
+        if !is_safe_filename(world_folder) {
+            return Err("Nom de monde invalide.".to_string());
+        }
+        let world_dir = self.instance_game_dir(instance_id).join("saves").join(world_folder);
+        if !world_dir.exists() {
+            return Err(format!("Monde introuvable : {world_folder}"));
+        }
+        let state = read_world_cheats(&world_dir)?;
+        Ok(serde_json::to_value(state).unwrap_or_else(|_| json!({})))
+    }
+
+    pub fn save_world_cheats(
+        &self,
+        instance_id: &str,
+        world_folder: &str,
+        updates: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        if !is_safe_filename(world_folder) {
+            return Err("Nom de monde invalide.".to_string());
+        }
+        let world_dir = self.instance_game_dir(instance_id).join("saves").join(world_folder);
+        if !world_dir.exists() {
+            return Err(format!("Monde introuvable : {world_folder}"));
+        }
+        let state = write_world_cheats(&world_dir, updates)?;
+        Ok(serde_json::to_value(state).unwrap_or_else(|_| json!({})))
+    }
+
+    fn pack_folder_name(kind: &str) -> &'static str {
+        match kind {
+            "shaderpacks" => "shaderpacks",
+            "datapacks" => "datapacks",
+            _ => "resourcepacks",
+        }
+    }
+
+    pub fn list_packs(&self, instance_id: &str, kind: &str) -> Vec<Value> {
+        let packs_dir = self
+            .instance_game_dir(instance_id)
+            .join(Self::pack_folder_name(kind));
+        let Ok(rd) = fs::read_dir(&packs_dir) else {
+            return vec![];
+        };
+        let mut entries: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                !p.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(".")
+                    .starts_with('.')
+            })
+            .collect();
+        entries.sort();
+        entries
+            .into_iter()
+            .map(|entry| {
+                let is_dir = entry.is_dir();
+                let size_bytes: u64 = if !is_dir {
+                    fs::metadata(&entry).map(|m| m.len()).unwrap_or(0)
+                } else {
+                    WalkDir::new(&entry)
+                        .into_iter()
+                        .flatten()
+                        .filter(|e| e.file_type().is_file())
+                        .filter_map(|e| e.metadata().ok().map(|m| m.len()))
+                        .sum()
+                };
+                json!({
+                    "filename": entry.file_name().unwrap_or_default().to_string_lossy(),
+                    "is_dir": is_dir,
+                    "size_kb": (size_bytes / 1024).max(1),
+                })
+            })
+            .collect()
+    }
+
+    pub fn delete_pack(&self, instance_id: &str, kind: &str, filename: &str) -> bool {
+        if !is_safe_filename(filename) {
+            return false;
+        }
+        let target = self
+            .instance_game_dir(instance_id)
+            .join(Self::pack_folder_name(kind))
+            .join(filename);
+        if !target.exists() {
+            return false;
+        }
+        if target.is_dir() {
+            fs::remove_dir_all(target).is_ok()
+        } else {
+            fs::remove_file(target).is_ok()
+        }
+    }
+
+    pub fn get_instance_overview(&self, instance_id: &str) -> Result<Value, String> {
+        let Some(inst) = self.get_instance(instance_id) else {
+            return Err(format!("Instance introuvable : {instance_id}"));
+        };
+        let game_dir = self.instance_game_dir(instance_id);
+        let mods_dir = game_dir.join("mods");
+        let mut mods_all = 0usize;
+        let mut mods_enabled = 0usize;
+        if let Ok(rd) = fs::read_dir(&mods_dir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.ends_with(".jar") {
+                    mods_all += 1;
+                    mods_enabled += 1;
+                } else if n.ends_with(".jar.disabled") {
+                    mods_all += 1;
+                }
+            }
+        }
+        let rp_count = self.list_packs(instance_id, "resourcepacks").len();
+        let sh_count = self.list_packs(instance_id, "shaderpacks").len();
+        let dp_count = self.list_packs(instance_id, "datapacks").len();
+        let worlds_count = fs::read_dir(game_dir.join("saves"))
+            .ok()
+            .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).count())
+            .unwrap_or(0);
+        let ss_count = fs::read_dir(game_dir.join("screenshots"))
+            .ok()
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| {
+                        e.path()
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.eq_ignore_ascii_case("png"))
+                            .unwrap_or(false)
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        let total_bytes: u64 = WalkDir::new(&game_dir)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_type().is_file())
+            .filter_map(|e| e.metadata().ok().map(|m| m.len()))
+            .sum();
+        let disk_mb = ((total_bytes as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0;
+        Ok(json!({
+            "id": inst.id,
+            "mods_count": mods_all,
+            "mods_enabled_count": mods_enabled,
+            "datapacks_count": dp_count,
+            "resourcepacks_count": rp_count,
+            "shaders_count": sh_count,
+            "worlds_count": worlds_count,
+            "screenshots_count": ss_count,
+            "total_content_count": mods_all + dp_count + rp_count + sh_count + worlds_count,
+            "disk_mb": disk_mb,
+        }))
+    }
+
+    pub fn read_instance_latest_log(&self, instance_id: &str, max_lines: usize) -> Value {
+        let log_file = self.instance_game_dir(instance_id).join("logs").join("latest.log");
+        if !log_file.exists() {
+            return json!({
+                "exists": false,
+                "path": log_file.to_string_lossy(),
+                "lines": [],
+                "updated_at": "",
+            });
+        }
+        match fs::read_to_string(&log_file) {
+            Ok(raw) => {
+                let all_lines: Vec<&str> = raw.lines().collect();
+                let start = all_lines.len().saturating_sub(max_lines);
+                let tail: Vec<String> = all_lines[start..]
+                    .iter()
+                    .map(|l| redact_sensitive_text(l))
+                    .collect();
+                let updated = fs::metadata(&log_file)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .map(|st| DateTime::<Local>::from(st).format("%d/%m/%Y %H:%M").to_string())
+                    .unwrap_or_default();
+                json!({
+                    "exists": true,
+                    "path": log_file.to_string_lossy(),
+                    "lines": tail,
+                    "total_lines": all_lines.len(),
+                    "updated_at": updated,
+                })
+            }
+            Err(_) => json!({
+                "exists": false,
+                "path": log_file.to_string_lossy(),
+                "lines": [],
+                "updated_at": "",
+            }),
+        }
+    }
+
+    pub fn list_instance_screenshots(&self, instance_id: &str, limit: usize) -> Vec<Value> {
+        let Some(inst) = self.get_instance(instance_id) else {
+            return vec![];
+        };
+        let ss_dir = self.instance_game_dir(instance_id).join("screenshots");
+        let Ok(rd) = fs::read_dir(&ss_dir) else {
+            return vec![];
+        };
+        let mut items: Vec<(f64, Value)> = Vec::new();
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("png")) != Some(true) {
+                continue;
+            }
+            let Ok(md) = fs::metadata(&p) else { continue };
+            let mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            items.push((
+                mtime,
+                json!({
+                    "instance_id": inst.id,
+                    "instance_name": inst.name,
+                    "filename": e.file_name().to_string_lossy(),
+                    "path": p.to_string_lossy(),
+                    "size_kb": (md.len() / 1024).max(1),
+                    "mtime": mtime,
+                }),
+            ));
+        }
+        items.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        items
+            .into_iter()
+            .take(limit)
+            .map(|(_, mut v)| {
+                let data_url = v
+                    .get("path")
+                    .and_then(|s| s.as_str())
+                    .and_then(|p| fs::read(p).ok())
+                    .map(|raw| {
+                        format!(
+                            "data:image/png;base64,{}",
+                            base64::engine::general_purpose::STANDARD.encode(raw)
+                        )
+                    })
+                    .unwrap_or_default();
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("data_url".into(), Value::from(data_url));
+                }
+                v
+            })
+            .collect()
+    }
+
+    pub fn list_all_screenshots(&self, limit: usize) -> Vec<Value> {
+        let mut items: Vec<(f64, Value)> = Vec::new();
+        for inst in self.all_instances_raw() {
+            let ss_dir = self.instance_game_dir(&inst.id).join("screenshots");
+            let Ok(rd) = fs::read_dir(&ss_dir) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("png")) != Some(true) {
+                    continue;
+                }
+                let Ok(md) = fs::metadata(&p) else { continue };
+                let mtime = md
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0);
+                items.push((
+                    mtime,
+                    json!({
+                        "instance_id": inst.id,
+                        "instance_name": inst.name,
+                        "filename": e.file_name().to_string_lossy(),
+                        "path": p.to_string_lossy(),
+                        "size_kb": (md.len() / 1024).max(1),
+                        "mtime": mtime,
+                    }),
+                ));
+            }
+        }
+        items.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        items
+            .into_iter()
+            .take(limit)
+            .map(|(_, mut v)| {
+                let data_url = v
+                    .get("path")
+                    .and_then(|s| s.as_str())
+                    .and_then(|p| fs::read(p).ok())
+                    .map(|raw| {
+                        format!(
+                            "data:image/png;base64,{}",
+                            base64::engine::general_purpose::STANDARD.encode(raw)
+                        )
+                    })
+                    .unwrap_or_default();
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("data_url".into(), Value::from(data_url));
+                }
+                v
+            })
+            .collect()
+    }
+
+    fn resolve_screenshot_path(&self, file_path: &str) -> Result<PathBuf, String> {
+        let target = fs::canonicalize(file_path).map_err(|_| "Chemin de capture non autorisé.".to_string())?;
+        let root = fs::canonicalize(&self.instances_dir).map_err(|_| "Chemin de capture non autorisé.".to_string())?;
+        let is_png = target
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("png"))
+            .unwrap_or(false);
+        if !target.starts_with(&root) || !is_png {
+            return Err("Chemin de capture non autorisé.".to_string());
+        }
+        Ok(target)
+    }
+
+    pub fn delete_screenshot(&self, file_path: &str) -> Result<bool, String> {
+        let target = self.resolve_screenshot_path(file_path)?;
+        if target.exists() {
+            fs::remove_file(target).map_err(|e| e.to_string())?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub fn rename_screenshot(&self, file_path: &str, new_name: &str) -> Result<String, String> {
+        let target = self.resolve_screenshot_path(file_path)?;
+        if !target.exists() {
+            return Err("Capture introuvable.".to_string());
+        }
+        let mut cleaned: String = new_name
+            .trim()
+            .chars()
+            .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+            .collect();
+        if cleaned.is_empty() {
+            return Err("Nom invalide.".to_string());
+        }
+        if !cleaned.to_ascii_lowercase().ends_with(".png") {
+            cleaned.push_str(".png");
+        }
+        let dest = target.parent().unwrap().join(&cleaned);
+        fs::rename(&target, &dest).map_err(|e| e.to_string())?;
+        Ok(dest.to_string_lossy().to_string())
+    }
+
+    pub fn copy_screenshot_to_clipboard(&self, file_path: &str) -> Result<bool, String> {
+        #[cfg(not(windows))]
+        {
+            let _ = file_path;
+            return Ok(false);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let target = self.resolve_screenshot_path(file_path)?;
+            if !target.exists() {
+                return Ok(false);
+            }
+            let raw_str = target.to_string_lossy();
+            let clean_path = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
+            let escaped = clean_path.replace('\'', "''");
+            let ps = format!(
+                "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $img = [System.Drawing.Image]::FromFile('{escaped}'); [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()"
+            );
+            let status = Command::new("powershell")
+                .args(["-NoProfile", "-STA", "-Command", &ps])
+                .creation_flags(0x0800_0000)
+                .status()
+                .map_err(|e| e.to_string())?;
+            Ok(status.success())
+        }
+    }
+
+    pub fn read_quick_options(&self, instance_id: &str) -> HashMap<String, String> {
+        let mut defaults: HashMap<String, String> = [
+            ("fov", "0.0"),
+            ("renderDistance", "12"),
+            ("simulationDistance", "8"),
+            ("maxFps", "144"),
+            ("enableVsync", "false"),
+            ("lang", "fr_fr"),
+            ("mouseSensitivity", "0.5"),
+            ("autoJump", "false"),
+            ("rawMouseInput", "true"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+
+        let opts_file = self.instance_game_dir(instance_id).join("options.txt");
+        if let Ok(raw) = fs::read_to_string(opts_file) {
+            for line in raw.lines() {
+                if let Some((k, v)) = line.split_once(':') {
+                    if defaults.contains_key(k) {
+                        defaults.insert(k.to_string(), v.trim().to_string());
+                    }
+                }
+            }
+        }
+        defaults
+    }
+
+    pub fn write_quick_options(
+        &self,
+        instance_id: &str,
+        updates: &Map<String, Value>,
+    ) -> HashMap<String, String> {
+        let allowed = [
+            "fov",
+            "renderDistance",
+            "simulationDistance",
+            "maxFps",
+            "enableVsync",
+            "lang",
+            "mouseSensitivity",
+            "autoJump",
+            "rawMouseInput",
+        ];
+        let mut clean = HashMap::new();
+        for (k, v) in updates {
+            if allowed.contains(&k.as_str()) {
+                let s = match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                clean.insert(k.clone(), s);
+            }
+        }
+        merge_minecraft_options(&self.instance_game_dir(instance_id).join("options.txt"), &clean);
+        self.read_quick_options(instance_id)
+    }
+
+    pub fn get_summary_stats(&self) -> Value {
+        let instances = self.list_instances();
+        let total_playtime: u64 = instances
+            .iter()
+            .filter_map(|i| i.get("playtime_seconds").and_then(|v| v.as_u64()))
+            .sum();
+        let total_mods: u64 = instances
+            .iter()
+            .filter_map(|i| i.get("mods_count").and_then(|v| v.as_u64()))
+            .sum();
+
+        let mut total_worlds = 0usize;
+        let mut total_screenshots = 0usize;
+        let mut total_backups = 0usize;
+        for i in &instances {
+            let Some(id) = i.get("id").and_then(|v| v.as_str()) else { continue };
+            let gdir = self.instance_game_dir(id);
+            if let Ok(rd) = fs::read_dir(gdir.join("saves")) {
+                total_worlds += rd.flatten().filter(|e| e.path().is_dir()).count();
+            }
+            if let Ok(rd) = fs::read_dir(gdir.join("screenshots")) {
+                total_screenshots += rd
+                    .flatten()
+                    .filter(|e| {
+                        e.path()
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.eq_ignore_ascii_case("png"))
+                            .unwrap_or(false)
+                    })
+                    .count();
+            }
+            if let Ok(rd) = fs::read_dir(gdir.join("backups")) {
+                total_backups += rd
+                    .flatten()
+                    .filter(|e| {
+                        e.path()
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.eq_ignore_ascii_case("zip"))
+                            .unwrap_or(false)
+                    })
+                    .count();
+            }
+        }
+
+        let mut sorted = instances.clone();
+        sorted.sort_by(|a, b| {
+            let pa = a.get("playtime_seconds").and_then(|v| v.as_u64()).unwrap_or(0);
+            let pb = b.get("playtime_seconds").and_then(|v| v.as_u64()).unwrap_or(0);
+            pb.cmp(&pa)
+        });
+        let top_instances: Vec<Value> = sorted
+            .into_iter()
+            .take(5)
+            .map(|i| {
+                json!({
+                    "id": i.get("id").cloned().unwrap_or(json!("")),
+                    "name": i.get("name").cloned().unwrap_or(json!("")),
+                    "mc_version": i.get("mc_version").cloned().unwrap_or(json!("")),
+                    "loader": i.get("loader").cloned().unwrap_or(json!("vanilla")),
+                    "playtime_seconds": i.get("playtime_seconds").cloned().unwrap_or(json!(0)),
+                    "mods_count": i.get("mods_count").cloned().unwrap_or(json!(0)),
+                })
+            })
+            .collect();
+
+        json!({
+            "instances_count": instances.len(),
+            "total_playtime_seconds": total_playtime,
+            "total_mods": total_mods,
+            "total_worlds": total_worlds,
+            "total_screenshots": total_screenshots,
+            "total_backups": total_backups,
+            "top_instances": top_instances,
+        })
+    }
+}
+
+pub fn get_latest_fabric_loader(mc_version: &str) -> Result<String, String> {
+    let url = format!("{FABRIC_META_URL}/versions/loader/{mc_version}");
+    let entries = get_json(&url, 12)?;
+    let arr = entries
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| format!("Fabric n'est pas disponible pour Minecraft {mc_version}"))?;
+    for entry in arr {
+        if entry
+            .get("loader")
+            .and_then(|l| l.get("stable"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            if let Some(ver) = entry
+                .get("loader")
+                .and_then(|l| l.get("version"))
+                .and_then(|v| v.as_str())
+            {
+                return Ok(ver.to_string());
+            }
+        }
+    }
+    arr[0]
+        .get("loader")
+        .and_then(|l| l.get("version"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| format!("Fabric introuvable pour {mc_version}"))
+}
+
+pub fn fetch_fabric_profile(mc_version: &str, loader_version: &str) -> Result<Value, String> {
+    let url = format!("{FABRIC_META_URL}/versions/loader/{mc_version}/{loader_version}/profile/json");
+    get_json(&url, 15)
+}
+
+pub fn get_latest_quilt_loader(mc_version: &str) -> Result<String, String> {
+    let url = format!("{QUILT_META_URL}/versions/loader/{mc_version}");
+    let entries = get_json(&url, 12)?;
+    let arr = entries
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| format!("Quilt n'est pas disponible pour Minecraft {mc_version}"))?;
+    for entry in arr {
+        if let Some(ver) = entry
+            .get("loader")
+            .and_then(|l| l.get("version"))
+            .and_then(|v| v.as_str())
+        {
+            if !ver.contains("beta") && !ver.contains("alpha") {
+                return Ok(ver.to_string());
+            }
+        }
+    }
+    arr[0]
+        .get("loader")
+        .and_then(|l| l.get("version"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| format!("Quilt introuvable pour {mc_version}"))
+}
+
+pub fn fetch_quilt_profile(mc_version: &str, loader_version: &str) -> Result<Value, String> {
+    let url = format!("{QUILT_META_URL}/versions/loader/{mc_version}/{loader_version}/profile/json");
+    get_json(&url, 15)
+}

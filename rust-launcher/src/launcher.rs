@@ -1,0 +1,707 @@
+//! Minecraft process builder, natives extractor, quick-join support, and game lifecycle manager.
+
+use crate::companion::{ensure_companion_mod, sync_companion_state};
+use crate::config::{AccountProfile, ConfigManager};
+use crate::cosmetics::CosmeticsLocker;
+use crate::crash_analyzer::analyze_crash;
+use crate::instances::{
+    fetch_fabric_profile, fetch_quilt_profile, GameInstance, InstanceManager,
+};
+use crate::java_manager::{install_temurin_jre, probe_java_executable, select_best_java};
+use crate::mojang::{
+    check_rules, get_os_arch, get_os_name, maven_artifact_key, maven_name_to_path, MojangClient,
+    ProgressCb,
+};
+use crate::optimizer::{compute_optimal_jvm_args, ensure_stream_compatible_config};
+use crate::profile::UserProfileManager;
+use crate::server_ping::parse_server_address;
+use chrono::Utc;
+use serde_json::{json, Value};
+use std::collections::{HashSet, VecDeque};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use zip::ZipArchive;
+
+/// Split a shell-style JVM argument string preserving quoted tokens.
+fn split_args(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut quote_char = '"';
+
+    for ch in raw.chars() {
+        if in_quotes {
+            if ch == quote_char {
+                in_quotes = false;
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '"' || ch == '\'' {
+            in_quotes = true;
+            quote_char = ch;
+        } else if ch.is_whitespace() {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+pub fn merge_version_profiles(base: &Value, overlay: &Value) -> Value {
+    let mut merged = base.clone();
+    let Some(obj) = merged.as_object_mut() else {
+        return merged;
+    };
+
+    if let Some(id) = overlay.get("id") {
+        obj.insert("id".into(), id.clone());
+    }
+    if let Some(mc) = overlay.get("mainClass") {
+        obj.insert("mainClass".into(), mc.clone());
+    }
+
+    let mut combined_libs: Vec<Value> = Vec::new();
+    let mut seen_keys: HashSet<(String, String, String)> = HashSet::new();
+
+    let overlay_libs = overlay
+        .get("libraries")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let base_libs = base
+        .get("libraries")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    for lib in overlay_libs.into_iter().chain(base_libs.into_iter()) {
+        if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
+            if lib.get("natives").is_some() {
+                combined_libs.push(lib);
+                continue;
+            }
+            let key = maven_artifact_key(name);
+            if !seen_keys.insert(key) {
+                continue;
+            }
+        }
+        combined_libs.push(lib);
+    }
+    obj.insert("libraries".into(), Value::Array(combined_libs));
+
+    if let Some(ov_args) = overlay.get("arguments").and_then(|v| v.as_object()) {
+        let mut jvm = base
+            .pointer("/arguments/jvm")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if let Some(ov_jvm) = ov_args.get("jvm").and_then(|v| v.as_array()) {
+            jvm.extend(ov_jvm.iter().cloned());
+        }
+        let mut game = base
+            .pointer("/arguments/game")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if let Some(ov_game) = ov_args.get("game").and_then(|v| v.as_array()) {
+            game.extend(ov_game.iter().cloned());
+        }
+        obj.insert("arguments".into(), json!({ "jvm": jvm, "game": game }));
+    }
+
+    merged
+}
+
+pub fn extract_natives(
+    version_data: &Value,
+    libraries_dir: &Path,
+    natives_dir: &Path,
+) -> Result<(), String> {
+    fs::create_dir_all(natives_dir).map_err(|e| e.to_string())?;
+    let os_name = get_os_name();
+    let arch_bits = if get_os_arch() == "x64" { "64" } else { "32" };
+
+    let Some(libs) = version_data.get("libraries").and_then(|v| v.as_array()) else {
+        return Ok(());
+    };
+    for lib in libs {
+        let rules = lib.get("rules").and_then(|v| v.as_array()).map(|a| a.as_slice());
+        if !check_rules(rules) {
+            continue;
+        }
+        let Some(nat_template) = lib
+            .get("natives")
+            .and_then(|n| n.get(os_name))
+            .and_then(|v| v.as_str())
+        else {
+            continue;
+        };
+        let native_key = nat_template.replace("${arch}", arch_bits);
+        let Some(rel_path) = lib
+            .pointer(&format!("/downloads/classifiers/{native_key}/path"))
+            .and_then(|v| v.as_str())
+        else {
+            continue;
+        };
+        let jar_path = libraries_dir.join(rel_path);
+        let Ok(file) = File::open(&jar_path) else {
+            continue;
+        };
+        let Ok(mut zf) = ZipArchive::new(file) else {
+            continue;
+        };
+        for i in 0..zf.len() {
+            let Ok(mut entry) = zf.by_index(i) else {
+                continue;
+            };
+            let name = entry.name().to_string();
+            if name.starts_with("META-INF/") || name.ends_with('/') {
+                continue;
+            }
+            let Some(fname) = Path::new(&name).file_name() else {
+                continue;
+            };
+            let target = natives_dir.join(fname);
+            if target.exists() {
+                continue;
+            }
+            if let Ok(mut dst) = File::create(&target) {
+                let _ = std::io::copy(&mut entry, &mut dst);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn build_classpath(
+    version_data: &Value,
+    base_version_id: &str,
+    versions_dir: &Path,
+    libraries_dir: &Path,
+) -> String {
+    let mut entries: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    if let Some(libs) = version_data.get("libraries").and_then(|v| v.as_array()) {
+        for lib in libs {
+            let rules = lib.get("rules").and_then(|v| v.as_array()).map(|a| a.as_slice());
+            if !check_rules(rules) {
+                continue;
+            }
+            let p = if let Some(art_path) = lib
+                .pointer("/downloads/artifact/path")
+                .and_then(|v| v.as_str())
+            {
+                libraries_dir.join(art_path).to_string_lossy().to_string()
+            } else if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
+                libraries_dir
+                    .join(maven_name_to_path(name))
+                    .to_string_lossy()
+                    .to_string()
+            } else {
+                continue;
+            };
+            if seen.insert(p.clone()) {
+                entries.push(p);
+            }
+        }
+    }
+
+    let client_jar = versions_dir
+        .join(base_version_id)
+        .join(format!("{base_version_id}.jar"))
+        .to_string_lossy()
+        .to_string();
+    if seen.insert(client_jar.clone()) {
+        entries.push(client_jar);
+    }
+
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    entries.join(sep)
+}
+
+fn supports_quick_play(version_data: &Value) -> bool {
+    let Some(game_args) = version_data.pointer("/arguments/game").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    for item in game_args {
+        if item
+            .pointer("/rules/0/features/is_quick_play_multiplayer")
+            .is_some()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_launch_command(
+    java_exe: &str,
+    version_data: &Value,
+    base_version_id: &str,
+    instance: &GameInstance,
+    account: &AccountProfile,
+    config: &ConfigManager,
+    natives_dir: &Path,
+    quick_join_server: &str,
+    java_major: u32,
+) -> Vec<String> {
+    let game_dir = config.instances_dir().join(&instance.id);
+    let ram_mb = if instance.ram_mb > 0 {
+        instance.ram_mb
+    } else {
+        config.settings.ram_mb
+    };
+    let classpath = build_classpath(
+        version_data,
+        base_version_id,
+        &config.versions_dir(),
+        &config.libraries_dir(),
+    );
+
+    let version_name = version_data
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or(base_version_id);
+    let asset_index_id = version_data
+        .pointer("/assetIndex/id")
+        .and_then(|v| v.as_str())
+        .unwrap_or(base_version_id);
+    let version_type_raw = version_data
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("release");
+    let access_token = if account.access_token.is_empty() {
+        "0"
+    } else {
+        account.access_token.as_str()
+    };
+    let user_type = if account.account_type == "microsoft" {
+        "msa"
+    } else {
+        "legacy"
+    };
+
+    let placeholders: [(&str, String); 15] = [
+        ("${auth_player_name}", account.username.clone()),
+        ("${version_name}", version_name.to_string()),
+        ("${game_directory}", game_dir.to_string_lossy().to_string()),
+        ("${assets_root}", config.assets_dir().to_string_lossy().to_string()),
+        ("${assets_index_name}", asset_index_id.to_string()),
+        ("${auth_uuid}", account.uuid.clone()),
+        ("${auth_access_token}", access_token.to_string()),
+        ("${clientid}", "kz-luncher".to_string()),
+        ("${auth_xuid}", "0".to_string()),
+        ("${user_type}", user_type.to_string()),
+        ("${version_type}", format!("KZ-Luncher/{version_type_raw}")),
+        ("${natives_directory}", natives_dir.to_string_lossy().to_string()),
+        ("${launcher_name}", "KZ-Luncher".to_string()),
+        ("${launcher_version}", "2.0.0".to_string()),
+        ("${classpath}", classpath.clone()),
+    ];
+
+    let substitute = |token: &str| -> String {
+        let mut s = token.to_string();
+        for (k, v) in &placeholders {
+            if s.contains(k) {
+                s = s.replace(k, v);
+            }
+        }
+        s
+    };
+
+    let xms_mb = if ram_mb <= 4096 {
+        ram_mb
+    } else {
+        ram_mb.min(2048)
+    };
+    let mut cmd = vec![
+        java_exe.to_string(),
+        format!("-Xmx{ram_mb}M"),
+        format!("-Xms{xms_mb}M"),
+    ];
+    if config.settings.auto_jvm_tuning {
+        cmd.extend(compute_optimal_jvm_args(java_major, ram_mb));
+    } else if !config.settings.jvm_args.trim().is_empty() {
+        cmd.extend(split_args(&config.settings.jvm_args));
+    }
+
+    if let Some(arguments) = version_data.get("arguments").and_then(|v| v.as_object()) {
+        if let Some(jvm_args) = arguments.get("jvm").and_then(|v| v.as_array()) {
+            for item in jvm_args {
+                if let Some(s) = item.as_str() {
+                    cmd.push(substitute(s));
+                } else if item.is_object() {
+                    let rules = item.get("rules").and_then(|v| v.as_array()).map(|a| a.as_slice());
+                    if check_rules(rules) {
+                        match item.get("value") {
+                            Some(Value::String(s)) => cmd.push(substitute(s)),
+                            Some(Value::Array(arr)) => {
+                                for v in arr {
+                                    if let Some(s) = v.as_str() {
+                                        cmd.push(substitute(s));
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        cmd.push(format!("-Djava.library.path={}", natives_dir.display()));
+        cmd.push("-cp".to_string());
+        cmd.push(classpath);
+    }
+
+    let main_class = version_data
+        .get("mainClass")
+        .and_then(|v| v.as_str())
+        .unwrap_or("net.minecraft.client.main.Main");
+    cmd.push(main_class.to_string());
+
+    if let Some(arguments) = version_data.get("arguments").and_then(|v| v.as_object()) {
+        if let Some(game_args) = arguments.get("game").and_then(|v| v.as_array()) {
+            for item in game_args {
+                if let Some(s) = item.as_str() {
+                    cmd.push(substitute(s));
+                } else if item.is_object() {
+                    let rules = item.get("rules").and_then(|v| v.as_array()).map(|a| a.as_slice());
+                    if check_rules(rules) {
+                        match item.get("value") {
+                            Some(Value::String(s)) => cmd.push(substitute(s)),
+                            Some(Value::Array(arr)) => {
+                                for v in arr {
+                                    if let Some(s) = v.as_str() {
+                                        cmd.push(substitute(s));
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    } else if let Some(legacy_args) = version_data
+        .get("minecraftArguments")
+        .and_then(|v| v.as_str())
+    {
+        for token in split_args(legacy_args) {
+            cmd.push(substitute(&token));
+        }
+    }
+
+    if config.settings.fullscreen {
+        cmd.push("--fullscreen".to_string());
+    } else {
+        cmd.push("--width".to_string());
+        cmd.push(config.settings.resolution_width.to_string());
+        cmd.push("--height".to_string());
+        cmd.push(config.settings.resolution_height.to_string());
+    }
+
+    if !quick_join_server.trim().is_empty() {
+        let (host, port) = parse_server_address(quick_join_server);
+        if supports_quick_play(version_data) {
+            cmd.push("--quickPlayMultiplayer".to_string());
+            cmd.push(format!("{host}:{port}"));
+        } else {
+            cmd.push("--server".to_string());
+            cmd.push(host);
+            cmd.push("--port".to_string());
+            cmd.push(port.to_string());
+        }
+    }
+
+    cmd
+}
+
+pub fn get_process_memory_mb(pid: u32) -> u64 {
+    if pid == 0 {
+        return 0;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        const PROCESS_VM_READ: u32 = 0x0010;
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
+            if handle.is_null() {
+                return 0;
+            }
+            let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+            counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            let ok = GetProcessMemoryInfo(handle, &mut counters, counters.cb);
+            CloseHandle(handle);
+            if ok != 0 {
+                return (counters.WorkingSetSize as u64) / (1024 * 1024);
+            }
+        }
+    }
+    0
+}
+
+#[derive(Default)]
+pub struct ProcessTracker {
+    pub active_pid: AtomicU32,
+    pub active_child: Mutex<Option<Child>>,
+}
+
+impl ProcessTracker {
+    pub fn stop_game(&self) -> bool {
+        if let Ok(mut guard) = self.active_child.lock() {
+            if let Some(child) = guard.as_mut() {
+                let ok = child.kill().is_ok();
+                self.active_pid.store(0, Ordering::SeqCst);
+                return ok;
+            }
+        }
+        false
+    }
+
+    pub fn memory_mb(&self) -> u64 {
+        let pid = self.active_pid.load(Ordering::Relaxed);
+        get_process_memory_mb(pid)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_and_spawn_minecraft(
+    instance_id: &str,
+    quick_join_server: &str,
+    config: &ConfigManager,
+    instances: &InstanceManager,
+    account: &AccountProfile,
+    cosmetics: &CosmeticsLocker,
+    profile: &UserProfileManager,
+    mojang: &MojangClient,
+    tracker: Arc<ProcessTracker>,
+    progress_cb: ProgressCb<'_>,
+    log_cb: Arc<dyn Fn(String) + Send + Sync>,
+    exit_cb: Arc<dyn Fn(i32, Option<Value>) + Send + Sync>,
+) -> Result<(), String> {
+    let mut instance = instances
+        .get_instance(instance_id)
+        .ok_or_else(|| format!("Instance introuvable : {instance_id}"))?;
+
+    let base_version = mojang.get_version_json(&instance.mc_version)?;
+    let version_data = if instance.loader == "fabric" && !instance.loader_version.is_empty() {
+        progress_cb(
+            &format!("Chargement du profil Fabric {}...", instance.loader_version),
+            0,
+            1,
+        );
+        let fabric_json = fetch_fabric_profile(&instance.mc_version, &instance.loader_version)?;
+        merge_version_profiles(&base_version, &fabric_json)
+    } else if instance.loader == "quilt" && !instance.loader_version.is_empty() {
+        progress_cb(
+            &format!("Chargement du profil Quilt {}...", instance.loader_version),
+            0,
+            1,
+        );
+        let quilt_json = fetch_quilt_profile(&instance.mc_version, &instance.loader_version)?;
+        merge_version_profiles(&base_version, &quilt_json)
+    } else {
+        base_version.clone()
+    };
+
+    mojang.ensure_version_files(
+        &version_data,
+        Some(&instance.mc_version),
+        Some(progress_cb),
+        16,
+    )?;
+
+    let required_java = base_version
+        .pointer("/javaVersion/majorVersion")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(17) as u32;
+    let java_exe = match select_best_java(
+        required_java,
+        &config.runtimes_dir(),
+        &config.settings.java_path,
+    ) {
+        Some(p) => p,
+        None => install_temurin_jre(required_java, &config.runtimes_dir(), Some(progress_cb))?,
+    };
+
+    let natives_dir = config.versions_dir().join(&instance.mc_version).join("natives");
+    progress_cb("Extraction des librairies natives...", 98, 100);
+    extract_natives(&version_data, &config.libraries_dir(), &natives_dir)?;
+
+    instance.last_played = Utc::now().to_rfc3339();
+    let _ = instances.save_instance(&instance);
+
+    let actual_java_major = probe_java_executable(Path::new(&java_exe))
+        .map(|i| i.major)
+        .unwrap_or(required_java);
+
+    let cmd_args = build_launch_command(
+        &java_exe,
+        &version_data,
+        &instance.mc_version,
+        &instance,
+        account,
+        config,
+        &natives_dir,
+        quick_join_server,
+        actual_java_major,
+    );
+
+    progress_cb("Lancement de Minecraft...", 100, 100);
+    let extra = if quick_join_server.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" → serveur {quick_join_server}")
+    };
+    log_cb(format!(
+        "[KZ-Luncher] Lancement de {} ({} / {}){extra}",
+        instance.name, instance.mc_version, instance.loader
+    ));
+    let gc_mode = if config.settings.auto_jvm_tuning && actual_java_major >= 21 {
+        "ZGC Générationnel"
+    } else if config.settings.auto_jvm_tuning {
+        "G1GC Basse Latence"
+    } else {
+        "JVM Personnalisée"
+    };
+    let prio = if config.settings.high_priority {
+        " + Priorité Haute"
+    } else {
+        ""
+    };
+    log_cb(format!("[KZ Turbo] Java {actual_java_major} · {gc_mode}{prio}"));
+
+    let game_dir = instances.instance_game_dir(&instance.id);
+    for fix_note in ensure_stream_compatible_config(&game_dir) {
+        log_cb(format!("[KZ Stream-Fix] {fix_note}"));
+    }
+    if let Some(comp_note) = ensure_companion_mod(
+        &game_dir,
+        &instance.loader,
+        &instance.mc_version,
+        config.settings.companion_mod,
+    ) {
+        log_cb(format!("[KZ Client] {comp_note}"));
+    }
+    if config.settings.companion_mod && (instance.loader == "fabric" || instance.loader == "quilt") {
+        sync_companion_state(&game_dir, config, cosmetics, profile);
+    }
+
+    let mut command = Command::new(&cmd_args[0]);
+    command
+        .args(&cmd_args[1..])
+        .current_dir(&game_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut flags = 0x0800_0000u32; // CREATE_NO_WINDOW
+        if config.settings.high_priority {
+            flags |= 0x0000_8000u32; // ABOVE_NORMAL_PRIORITY_CLASS
+        }
+        command.creation_flags(flags);
+    }
+
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Impossible de démarrer Java : {e}"))?;
+    let pid = child.id();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    tracker.active_pid.store(pid, Ordering::SeqCst);
+    if let Ok(mut g) = tracker.active_child.lock() {
+        *g = Some(child);
+    }
+
+    let inst_id_owned = instance.id.clone();
+    let instances_clone = instances.clone();
+    let started = Instant::now();
+
+    std::thread::spawn(move || {
+        let recent_logs: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::with_capacity(400)));
+
+        let stderr_handle = stderr.map(|err_pipe| {
+            let log_cb_err = Arc::clone(&log_cb);
+            let logs_err = Arc::clone(&recent_logs);
+            std::thread::spawn(move || {
+                let reader = BufReader::new(err_pipe);
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Ok(mut q) = logs_err.lock() {
+                        if q.len() >= 400 {
+                            q.pop_front();
+                        }
+                        q.push_back(line.clone());
+                    }
+                    log_cb_err(line);
+                }
+            })
+        });
+
+        if let Some(out_pipe) = stdout {
+            let reader = BufReader::new(out_pipe);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Ok(mut q) = recent_logs.lock() {
+                    if q.len() >= 400 {
+                        q.pop_front();
+                    }
+                    q.push_back(line.clone());
+                }
+                log_cb(line);
+            }
+        }
+
+        if let Some(h) = stderr_handle {
+            let _ = h.join();
+        }
+
+        let exit_code = tracker
+            .active_child
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take())
+            .and_then(|mut c| c.wait().ok())
+            .and_then(|s| s.code())
+            .unwrap_or(-1);
+        tracker.active_pid.store(0, Ordering::SeqCst);
+
+        let elapsed = started.elapsed().as_secs();
+        instances_clone.add_playtime(&inst_id_owned, elapsed);
+        let logs_vec: Vec<String> = recent_logs
+            .lock()
+            .map(|q| q.iter().cloned().collect())
+            .unwrap_or_default();
+        let diagnosis = analyze_crash(&logs_vec, exit_code);
+        log_cb(format!(
+            "[KZ-Luncher] Processus terminé (code {exit_code}, durée {elapsed}s)"
+        ));
+        exit_cb(exit_code, diagnosis);
+    });
+
+    Ok(())
+}

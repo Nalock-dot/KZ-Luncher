@@ -1,0 +1,1382 @@
+//! Full LauncherAPI dispatcher (all 88 JS-exposed methods + batched log streaming + events).
+
+use crate::auth;
+use crate::companion::{
+    is_companion_installed, queue_live_world_commands, read_companion_cosmetics_back,
+    sync_companion_state,
+};
+use crate::config::{get_system_info, jvm_presets, ConfigManager, SavedServer};
+use crate::cosmetics::CosmeticsLocker;
+use crate::discord_rpc::DiscordRPC;
+use crate::instances::InstanceManager;
+use crate::java_manager::{detect_java_installations, install_temurin_jre};
+use crate::launcher::{prepare_and_spawn_minecraft, ProcessTracker};
+use crate::modpacks::{export_instance_mrpack, install_modrinth_modpack, install_mrpack_file};
+use crate::modrinth::{
+    check_and_update_mods, install_fps_boost_pack, install_project_to_instance, search_projects,
+};
+use crate::mojang::MojangClient;
+use crate::nbt::is_world_locked;
+use crate::news::{
+    fetch_curseforge_blog_news, fetch_minecraft_news, fetch_patch_note_body,
+    fetch_trending_mods_news, fetch_youtube_videos,
+};
+use crate::optimizer::{apply_performance_profile, performance_profiles_summary};
+use crate::profile::UserProfileManager;
+use crate::security::redact_sensitive_text;
+use crate::server_ping::ping_servers_batch;
+use crate::shortcuts::create_instance_desktop_shortcut;
+use crate::skins::{fetch_player_skin_data_url, SkinWardrobe};
+use crate::updater::{check_github_update, APP_VERSION, DISCORD_INVITE_URL};
+use base64::Engine;
+use serde_json::{json, Map, Value};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Debug, Clone)]
+pub enum UiEvent {
+    EvalJs(String),
+    Minimize,
+    SetMaximized(bool),
+    Close,
+    DragWindow,
+}
+
+pub type EventSink = Arc<dyn Fn(UiEvent) + Send + Sync>;
+
+pub struct LauncherApi {
+    pub config: Mutex<ConfigManager>,
+    pub instances: InstanceManager,
+    pub skins: Mutex<SkinWardrobe>,
+    pub cosmetics: Mutex<CosmeticsLocker>,
+    pub profile: Mutex<UserProfileManager>,
+    pub mojang: MojangClient,
+    pub tracker: Arc<ProcessTracker>,
+    pub discord: DiscordRPC,
+    pub launching: AtomicBool,
+    pub game_running: AtomicBool,
+    pub is_maximized: AtomicBool,
+    pub auto_launch_instance: String,
+    log_buffer: Mutex<Vec<String>>,
+    log_flusher_running: AtomicBool,
+    event_sink: EventSink,
+}
+
+fn open_path_in_shell(target: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("cmd")
+            .args(["/C", "start", "", target])
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("xdg-open").arg(target).spawn();
+    }
+}
+
+fn arg_str(args: &[Value], idx: usize, default: &str) -> String {
+    args.get(idx)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| default.to_string())
+}
+
+fn arg_bool(args: &[Value], idx: usize, default: bool) -> bool {
+    args.get(idx).and_then(|v| v.as_bool()).unwrap_or(default)
+}
+
+fn arg_u32(args: &[Value], idx: usize, default: u32) -> u32 {
+    args.get(idx)
+        .and_then(|v| v.as_u64())
+        .map(|n| n as u32)
+        .unwrap_or(default)
+}
+
+fn arg_map(args: &[Value], idx: usize) -> Map<String, Value> {
+    args.get(idx)
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default()
+}
+
+impl LauncherApi {
+    pub fn new(
+        root_dir: Option<PathBuf>,
+        auto_launch_instance: String,
+        event_sink: EventSink,
+    ) -> Arc<Self> {
+        let cfg = ConfigManager::new(root_dir);
+        let instances = InstanceManager::new(cfg.instances_dir());
+        let skins = SkinWardrobe::new(&cfg.root_dir);
+        let cosmetics = CosmeticsLocker::new(&cfg.root_dir);
+        let profile = UserProfileManager::new(&cfg.root_dir);
+        let mojang = MojangClient::new(
+            cfg.versions_dir(),
+            cfg.libraries_dir(),
+            cfg.assets_dir(),
+            Some(cfg.cache_dir()),
+        );
+        let discord = DiscordRPC::new(&cfg.settings.discord_app_id);
+        if cfg.settings.discord_rpc && !cfg.settings.discord_app_id.is_empty() {
+            discord.update_presence_async(
+                "Dans le menu".to_string(),
+                format!("KZ-Luncher v{APP_VERSION}"),
+                false,
+            );
+        }
+
+        Arc::new(Self {
+            config: Mutex::new(cfg),
+            instances,
+            skins: Mutex::new(skins),
+            cosmetics: Mutex::new(cosmetics),
+            profile: Mutex::new(profile),
+            mojang,
+            tracker: Arc::new(ProcessTracker::default()),
+            discord,
+            launching: AtomicBool::new(false),
+            game_running: AtomicBool::new(false),
+            is_maximized: AtomicBool::new(false),
+            auto_launch_instance,
+            log_buffer: Mutex::new(Vec::new()),
+            log_flusher_running: AtomicBool::new(false),
+            event_sink,
+        })
+    }
+
+    pub fn emit(&self, event_name: &str, payload: Value) {
+        let ev_json = serde_json::to_string(event_name).unwrap_or_else(|_| "\"\"".into());
+        let pl_json = serde_json::to_string(&payload).unwrap_or_else(|_| "null".into());
+        let js = format!(
+            "window.onBackendEvent && window.onBackendEvent({ev_json}, {pl_json});"
+        );
+        (self.event_sink)(UiEvent::EvalJs(js));
+    }
+
+    pub fn queue_log(self: &Arc<Self>, line: String) {
+        let safe = redact_sensitive_text(&line);
+        if let Ok(mut buf) = self.log_buffer.lock() {
+            buf.push(safe);
+        }
+        if !self.log_flusher_running.swap(true, Ordering::SeqCst) {
+            let api = Arc::clone(self);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(250));
+                let batch = {
+                    let Ok(mut buf) = api.log_buffer.lock() else {
+                        api.log_flusher_running.store(false, Ordering::SeqCst);
+                        return;
+                    };
+                    if buf.is_empty() {
+                        api.log_flusher_running.store(false, Ordering::SeqCst);
+                        return;
+                    }
+                    std::mem::take(&mut *buf)
+                };
+                api.emit("logs_batch", json!({ "lines": batch }));
+            });
+        }
+    }
+
+    fn sync_companion_all(&self) {
+        let cfg = self.config.lock().unwrap().clone();
+        if !cfg.settings.companion_mod {
+            return;
+        }
+        let cos = self.cosmetics.lock().unwrap().clone();
+        let prof = self.profile.lock().unwrap().clone();
+        for inst in self.instances.all_instances_raw() {
+            if inst.loader == "fabric" || inst.loader == "quilt" {
+                let gdir = self.instances.instance_game_dir(&inst.id);
+                if gdir.exists() {
+                    sync_companion_state(&gdir, &cfg, &cos, &prof);
+                }
+            }
+        }
+    }
+
+    pub fn get_storage_info(&self) -> Value {
+        let cfg = self.config.lock().unwrap();
+        let mut storage = cfg.get_storage_breakdown();
+        let rdir = cfg.runtimes_dir();
+        drop(cfg);
+        let stats = self.instances.get_summary_stats();
+        let java_count = detect_java_installations(Some(&rdir)).len();
+        if let Some(obj) = storage.as_object_mut() {
+            obj.insert("stats".into(), stats);
+            obj.insert("java_count".into(), Value::from(java_count));
+        }
+        storage
+    }
+
+    pub fn dispatch(self: &Arc<Self>, method: &str, args: &[Value]) -> Result<Value, String> {
+        match method {
+            // --- Window controls ---
+            "minimize_window" => {
+                (self.event_sink)(UiEvent::Minimize);
+                Ok(Value::Null)
+            }
+            "toggle_maximize" => {
+                let next = !self.is_maximized.load(Ordering::SeqCst);
+                self.is_maximized.store(next, Ordering::SeqCst);
+                (self.event_sink)(UiEvent::SetMaximized(next));
+                Ok(json!({ "maximized": next }))
+            }
+            "close_window" => {
+                self.discord.close();
+                (self.event_sink)(UiEvent::Close);
+                Ok(Value::Null)
+            }
+            "__drag_window" => {
+                (self.event_sink)(UiEvent::DragWindow);
+                Ok(Value::Null)
+            }
+
+            // --- State, Telemetry & Settings ---
+            "get_initial_state" => {
+                let cfg = self.config.lock().unwrap();
+                let settings = serde_json::to_value(&cfg.settings).unwrap_or(json!({}));
+                let accounts = serde_json::to_value(&cfg.accounts).unwrap_or(json!([]));
+                let active_account =
+                    serde_json::to_value(cfg.get_active_account()).unwrap_or(json!({}));
+                let root_dir = cfg.root_dir.to_string_lossy().to_string();
+                drop(cfg);
+
+                let skins_g = self.skins.lock().unwrap();
+                let skins_list = skins_g.list_skins();
+                let active_skin = skins_g.get_active_skin();
+                drop(skins_g);
+
+                let cosmetics_state = self.cosmetics.lock().unwrap().get_state();
+                let profile_state = self.profile.lock().unwrap().get_profile();
+
+                Ok(json!({
+                    "app_version": APP_VERSION,
+                    "discord_invite": DISCORD_INVITE_URL,
+                    "settings": settings,
+                    "accounts": accounts,
+                    "active_account": active_account,
+                    "instances": self.instances.list_instances(),
+                    "skins": skins_list,
+                    "active_skin": active_skin,
+                    "cosmetics": cosmetics_state,
+                    "profile": profile_state,
+                    "system_info": get_system_info(),
+                    "jvm_presets": jvm_presets(),
+                    "perf_profiles": performance_profiles_summary(),
+                    "root_dir": root_dir,
+                    "is_launching": self.launching.load(Ordering::Relaxed),
+                    "is_game_running": self.game_running.load(Ordering::Relaxed),
+                    "auto_launch_instance": self.auto_launch_instance,
+                }))
+            }
+            "update_settings" => {
+                let updates = arg_map(args, 0);
+                let updated = self.config.lock().unwrap().update_settings(&updates);
+                self.sync_companion_all();
+                self.discord.set_client_id(&updated.discord_app_id);
+                if updated.discord_rpc && !updated.discord_app_id.is_empty() {
+                    self.discord.update_presence_async(
+                        "Dans le menu".to_string(),
+                        format!("KZ-Luncher v{APP_VERSION}"),
+                        false,
+                    );
+                } else {
+                    self.discord.clear_presence();
+                }
+                Ok(serde_json::to_value(&updated).unwrap_or(json!({})))
+            }
+            "open_folder" => {
+                let subpath = arg_str(args, 0, "");
+                let root = self.config.lock().unwrap().root_dir.clone();
+                let target = if subpath.is_empty() {
+                    root
+                } else {
+                    root.join(&subpath)
+                };
+                let _ = fs::create_dir_all(&target);
+                open_path_in_shell(&target.to_string_lossy());
+                Ok(Value::Null)
+            }
+            "open_file_location" => {
+                let file_path = arg_str(args, 0, "");
+                let p = Path::new(&file_path);
+                let target = if p.is_file() {
+                    p.parent().unwrap_or(p)
+                } else {
+                    p
+                };
+                if target.exists() {
+                    open_path_in_shell(&target.to_string_lossy());
+                }
+                Ok(Value::Null)
+            }
+            "open_external_url" => {
+                let url = arg_str(args, 0, "");
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    open_path_in_shell(&url);
+                }
+                Ok(Value::Null)
+            }
+            "open_discord_invite" => {
+                open_path_in_shell(DISCORD_INVITE_URL);
+                Ok(Value::Null)
+            }
+            "check_launcher_update" => {
+                let repo = self.config.lock().unwrap().settings.github_repo.clone();
+                Ok(check_github_update(&repo, APP_VERSION))
+            }
+            "get_storage_info" => Ok(self.get_storage_info()),
+            "clear_launcher_cache" => {
+                self.config.lock().unwrap().clear_cache();
+                Ok(self.get_storage_info())
+            }
+            "redeem_secret_code" => {
+                let clean = arg_str(args, 0, "").trim().to_ascii_uppercase();
+                if clean == "MONA" {
+                    let mut m = Map::new();
+                    m.insert("cozy_unlocked".into(), Value::Bool(true));
+                    m.insert("theme".into(), Value::from("cozy"));
+                    self.config.lock().unwrap().update_settings(&m);
+                    self.sync_companion_all();
+                    Ok(json!({
+                        "unlocked": true,
+                        "theme": "cozy",
+                        "message": "Code MONA validé — Thème secret Cozy Pastel activé !"
+                    }))
+                } else {
+                    Ok(json!({
+                        "unlocked": false,
+                        "message": "Code secret incorrect."
+                    }))
+                }
+            }
+            "get_game_stats" => {
+                let running = self.game_running.load(Ordering::Relaxed);
+                let memory_mb = if running { self.tracker.memory_mb() } else { 0 };
+                Ok(json!({ "running": running, "memory_mb": memory_mb }))
+            }
+            "browse_java_dialog" => {
+                let picked = rfd::FileDialog::new()
+                    .add_filter("Exécutable Java", &["exe"])
+                    .pick_file();
+                Ok(Value::from(
+                    picked
+                        .map(|p| p.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ))
+            }
+
+            // --- News & Servers ---
+            "get_news" => {
+                let cache = self.config.lock().unwrap().cache_dir();
+                Ok(Value::Array(fetch_minecraft_news(Some(&cache), 8)))
+            }
+            "get_patch_note_body" => {
+                let content_path = arg_str(args, 0, "");
+                let cache = self.config.lock().unwrap().cache_dir();
+                Ok(Value::from(fetch_patch_note_body(&content_path, Some(&cache))))
+            }
+            "get_trending_mods_news" => {
+                let cache = self.config.lock().unwrap().cache_dir();
+                Ok(Value::Array(fetch_trending_mods_news(Some(&cache), 8)))
+            }
+            "get_youtube_videos" => {
+                let cache = self.config.lock().unwrap().cache_dir();
+                Ok(Value::Array(fetch_youtube_videos(Some(&cache), 6)))
+            }
+            "get_curseforge_news" => {
+                let cache = self.config.lock().unwrap().cache_dir();
+                Ok(Value::Array(fetch_curseforge_blog_news(Some(&cache), 6)))
+            }
+            "ping_servers" => {
+                let servers = self.config.lock().unwrap().settings.saved_servers.clone();
+                Ok(Value::Array(ping_servers_batch(&servers)))
+            }
+            "add_server" => {
+                let name_in = arg_str(args, 0, "");
+                let addr_in = arg_str(args, 1, "");
+                let clean_addr = addr_in.trim().to_string();
+                let clean_name = if name_in.trim().is_empty() {
+                    clean_addr.clone()
+                } else {
+                    name_in.trim().to_string()
+                };
+                if clean_addr.is_empty() {
+                    return Err("Adresse du serveur invalide.".to_string());
+                }
+                let servers = {
+                    let mut cfg = self.config.lock().unwrap();
+                    if !cfg
+                        .settings
+                        .saved_servers
+                        .iter()
+                        .any(|s| s.address.eq_ignore_ascii_case(&clean_addr))
+                    {
+                        cfg.settings.saved_servers.push(SavedServer {
+                            name: clean_name,
+                            address: clean_addr,
+                        });
+                        cfg.save();
+                    }
+                    cfg.settings.saved_servers.clone()
+                };
+                self.sync_companion_all();
+                Ok(Value::Array(ping_servers_batch(&servers)))
+            }
+            "remove_server" => {
+                let addr = arg_str(args, 0, "");
+                let servers = {
+                    let mut cfg = self.config.lock().unwrap();
+                    cfg.settings.saved_servers.retain(|s| s.address != addr);
+                    cfg.save();
+                    cfg.settings.saved_servers.clone()
+                };
+                self.sync_companion_all();
+                Ok(Value::Array(ping_servers_batch(&servers)))
+            }
+
+            // --- Versions & Java ---
+            "get_mc_versions" => {
+                let include_snapshots = arg_bool(args, 0, false);
+                let mut list = self.mojang.list_versions(include_snapshots)?;
+                list.truncate(70);
+                Ok(Value::Array(list))
+            }
+            "detect_java" => {
+                let rdir = self.config.lock().unwrap().runtimes_dir();
+                let found = detect_java_installations(Some(&rdir));
+                Ok(serde_json::to_value(found).unwrap_or(json!([])))
+            }
+            "install_java" => {
+                let major = arg_u32(args, 0, 21);
+                let api = Arc::clone(self);
+                std::thread::spawn(move || {
+                    let rdir = api.config.lock().unwrap().runtimes_dir();
+                    let cb = |msg: &str, cur: usize, tot: usize| {
+                        api.emit(
+                            "progress",
+                            json!({"message": msg, "current": cur, "total": tot}),
+                        );
+                    };
+                    match install_temurin_jre(major, &rdir, Some(&cb)) {
+                        Ok(path) => {
+                            let mut m = Map::new();
+                            m.insert("java_path".into(), Value::from(path.clone()));
+                            api.config.lock().unwrap().update_settings(&m);
+                            api.emit("java_installed", json!({"major": major, "path": path}));
+                        }
+                        Err(e) => api.emit("error", json!({"message": e})),
+                    }
+                });
+                Ok(json!({ "started": true }))
+            }
+
+            // --- Instances ---
+            "list_instances" => Ok(Value::Array(self.instances.list_instances())),
+            "create_instance" => {
+                let name = arg_str(args, 0, "Nouvelle Instance");
+                let mc_version = arg_str(args, 1, "1.21.4");
+                let loader = arg_str(args, 2, "vanilla");
+                let icon = arg_str(args, 3, "aurora");
+                let accent = arg_str(args, 4, "#22c55e");
+                let created = self.instances.create_instance(
+                    &name,
+                    &mc_version,
+                    &loader,
+                    &icon,
+                    0,
+                    &accent,
+                    "",
+                    "",
+                )?;
+                if let Some(id) = created.get("id").and_then(|v| v.as_str()) {
+                    let mut m = Map::new();
+                    m.insert("active_instance_id".into(), Value::from(id));
+                    self.config.lock().unwrap().update_settings(&m);
+                }
+                Ok(created)
+            }
+            "update_instance" => {
+                let instance_id = arg_str(args, 0, "");
+                let updates = arg_map(args, 1);
+                self.instances.update_instance(&instance_id, &updates)?;
+                Ok(Value::Array(self.instances.list_instances()))
+            }
+            "set_instance_icon_dialog" => {
+                let instance_id = arg_str(args, 0, "");
+                let Some(picked) = rfd::FileDialog::new()
+                    .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                    .pick_file()
+                else {
+                    return Ok(json!({ "updated": false }));
+                };
+                self.instances
+                    .set_instance_custom_icon(&instance_id, &picked)?;
+                Ok(json!({
+                    "updated": true,
+                    "instances": self.instances.list_instances(),
+                }))
+            }
+            "duplicate_instance" => {
+                let instance_id = arg_str(args, 0, "");
+                let cloned = self.instances.duplicate_instance(&instance_id)?;
+                if let Some(id) = cloned.get("id").and_then(|v| v.as_str()) {
+                    let mut m = Map::new();
+                    m.insert("active_instance_id".into(), Value::from(id));
+                    self.config.lock().unwrap().update_settings(&m);
+                }
+                Ok(Value::Array(self.instances.list_instances()))
+            }
+            "delete_instance" => {
+                let instance_id = arg_str(args, 0, "");
+                self.instances.delete_instance(&instance_id);
+                let list = self.instances.list_instances();
+                let mut cfg = self.config.lock().unwrap();
+                if cfg.settings.active_instance_id == instance_id {
+                    if let Some(first_id) = list
+                        .first()
+                        .and_then(|v| v.get("id"))
+                        .and_then(|v| v.as_str())
+                    {
+                        cfg.settings.active_instance_id = first_id.to_string();
+                        cfg.save();
+                    }
+                }
+                Ok(Value::Array(list))
+            }
+            "select_instance" => {
+                let instance_id = arg_str(args, 0, "");
+                let mut m = Map::new();
+                m.insert("active_instance_id".into(), Value::from(instance_id.clone()));
+                self.config.lock().unwrap().update_settings(&m);
+                Ok(json!({ "active_instance_id": instance_id }))
+            }
+            "create_desktop_shortcut" => {
+                let instance_id = arg_str(args, 0, "");
+                let inst = self
+                    .instances
+                    .get_instance(&instance_id)
+                    .ok_or("Instance introuvable")?;
+                let lnk = create_instance_desktop_shortcut(&inst.id, &inst.name)?;
+                let name = lnk
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                Ok(json!({ "path": lnk.to_string_lossy(), "name": name }))
+            }
+            "get_instance_overview" => {
+                let instance_id = arg_str(args, 0, "");
+                self.instances.get_instance_overview(&instance_id)
+            }
+            "read_instance_latest_log" => {
+                let instance_id = arg_str(args, 0, "");
+                Ok(self.instances.read_instance_latest_log(&instance_id, 350))
+            }
+
+            // --- Mods ---
+            "list_instance_mods" => {
+                let instance_id = arg_str(args, 0, "");
+                Ok(Value::Array(self.instances.list_installed_mods(&instance_id)))
+            }
+            "toggle_mod" => {
+                let instance_id = arg_str(args, 0, "");
+                let filename = arg_str(args, 1, "");
+                self.instances.toggle_mod(&instance_id, &filename);
+                Ok(Value::Array(self.instances.list_installed_mods(&instance_id)))
+            }
+            "delete_mod" => {
+                let instance_id = arg_str(args, 0, "");
+                let filename = arg_str(args, 1, "");
+                self.instances.delete_mod(&instance_id, &filename);
+                Ok(Value::Array(self.instances.list_installed_mods(&instance_id)))
+            }
+            "scan_instance_mods" => {
+                let instance_id = arg_str(args, 0, "");
+                let res = self.instances.scan_instance_mods(&instance_id);
+                Ok(serde_json::to_value(res).unwrap_or(json!([])))
+            }
+            "update_instance_mods" => {
+                let instance_id = arg_str(args, 0, "");
+                let inst = self
+                    .instances
+                    .get_instance(&instance_id)
+                    .ok_or("Instance introuvable")?;
+                let api = Arc::clone(self);
+                std::thread::spawn(move || {
+                    let gdir = api.instances.instance_game_dir(&instance_id);
+                    let cb = |msg: &str, cur: usize, tot: usize| {
+                        api.emit(
+                            "progress",
+                            json!({"message": msg, "current": cur, "total": tot}),
+                        );
+                    };
+                    match check_and_update_mods(&gdir, &inst.mc_version, &inst.loader, Some(&cb)) {
+                        Ok(res) => {
+                            api.emit(
+                                "mods_updated",
+                                json!({
+                                    "instance_id": instance_id,
+                                    "updated": res.get("updated").cloned().unwrap_or(json!([])),
+                                    "up_to_date": res.get("up_to_date").cloned().unwrap_or(json!(0)),
+                                    "unmatched": res.get("unmatched").cloned().unwrap_or(json!(0)),
+                                    "instances": api.instances.list_instances(),
+                                }),
+                            );
+                        }
+                        Err(e) => api.emit("error", json!({"message": e})),
+                    }
+                });
+                Ok(json!({ "started": true }))
+            }
+
+            // --- Worlds, Packs, Options & Screenshots ---
+            "list_worlds" => {
+                let instance_id = arg_str(args, 0, "");
+                Ok(Value::Array(self.instances.list_worlds(&instance_id)))
+            }
+            "backup_world" => {
+                let instance_id = arg_str(args, 0, "");
+                let world_folder = arg_str(args, 1, "");
+                self.instances.backup_world(&instance_id, &world_folder)
+            }
+            "delete_world" => {
+                let instance_id = arg_str(args, 0, "");
+                let world_folder = arg_str(args, 1, "");
+                self.instances.delete_world(&instance_id, &world_folder);
+                Ok(Value::Array(self.instances.list_worlds(&instance_id)))
+            }
+            "get_world_cheats" => {
+                let instance_id = arg_str(args, 0, "");
+                let world_folder = arg_str(args, 1, "");
+                let mut data = self.instances.get_world_cheats(&instance_id, &world_folder)?;
+                let gdir = self.instances.instance_game_dir(&instance_id);
+                let locked = data
+                    .get("world_locked")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if let Some(obj) = data.as_object_mut() {
+                    obj.insert(
+                        "companion_live".into(),
+                        Value::Bool(is_companion_installed(&gdir) && locked),
+                    );
+                }
+                Ok(data)
+            }
+            "save_world_cheats" => {
+                let instance_id = arg_str(args, 0, "");
+                let world_folder = arg_str(args, 1, "");
+                let updates = arg_map(args, 2);
+                let gdir = self.instances.instance_game_dir(&instance_id);
+                let world_dir = gdir.join("saves").join(&world_folder);
+                if world_dir.exists() && is_world_locked(&world_dir) && is_companion_installed(&gdir)
+                {
+                    let queued = queue_live_world_commands(&gdir, &updates);
+                    let mut cur = self.instances.get_world_cheats(&instance_id, &world_folder)?;
+                    if let Some(obj) = cur.as_object_mut() {
+                        obj.insert("companion_live".into(), Value::Bool(true));
+                        obj.insert("queued_live".into(), Value::Bool(true));
+                        obj.insert("queued_actions".into(), json!(queued));
+                    }
+                    return Ok(cur);
+                }
+                let mut res =
+                    self.instances
+                        .save_world_cheats(&instance_id, &world_folder, &updates)?;
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert("companion_live".into(), Value::Bool(false));
+                }
+                Ok(res)
+            }
+            "list_packs" => {
+                let instance_id = arg_str(args, 0, "");
+                let kind = arg_str(args, 1, "resourcepacks");
+                Ok(Value::Array(self.instances.list_packs(&instance_id, &kind)))
+            }
+            "delete_pack" => {
+                let instance_id = arg_str(args, 0, "");
+                let kind = arg_str(args, 1, "resourcepacks");
+                let filename = arg_str(args, 2, "");
+                self.instances.delete_pack(&instance_id, &kind, &filename);
+                Ok(Value::Array(self.instances.list_packs(&instance_id, &kind)))
+            }
+            "get_quick_options" => {
+                let instance_id = arg_str(args, 0, "");
+                Ok(serde_json::to_value(self.instances.read_quick_options(&instance_id))
+                    .unwrap_or(json!({})))
+            }
+            "save_quick_options" => {
+                let instance_id = arg_str(args, 0, "");
+                let updates = arg_map(args, 1);
+                Ok(serde_json::to_value(
+                    self.instances.write_quick_options(&instance_id, &updates),
+                )
+                .unwrap_or(json!({})))
+            }
+            "list_instance_screenshots" => {
+                let instance_id = arg_str(args, 0, "");
+                Ok(Value::Array(
+                    self.instances.list_instance_screenshots(&instance_id, 60),
+                ))
+            }
+            "list_screenshots" => Ok(Value::Array(self.instances.list_all_screenshots(60))),
+            "delete_screenshot" => {
+                let fp = arg_str(args, 0, "");
+                self.instances.delete_screenshot(&fp)?;
+                Ok(Value::Array(self.instances.list_all_screenshots(60)))
+            }
+            "rename_screenshot" => {
+                let fp = arg_str(args, 0, "");
+                let new_name = arg_str(args, 1, "");
+                self.instances.rename_screenshot(&fp, &new_name)?;
+                Ok(Value::Array(self.instances.list_all_screenshots(60)))
+            }
+            "copy_screenshot_clipboard" => {
+                let fp = arg_str(args, 0, "");
+                let ok = self.instances.copy_screenshot_to_clipboard(&fp)?;
+                Ok(json!({ "copied": ok }))
+            }
+
+            // --- Skins ---
+            "list_skins" => Ok(Value::Array(self.skins.lock().unwrap().list_skins())),
+            "get_player_skin_data_url" => {
+                let username = arg_str(args, 0, "Steve");
+                let cache = self.config.lock().unwrap().cache_dir();
+                Ok(Value::from(fetch_player_skin_data_url(&username, Some(&cache))))
+            }
+            "import_skin_dialog" => {
+                let name = arg_str(args, 0, "");
+                let variant = arg_str(args, 1, "classic");
+                let Some(picked) = rfd::FileDialog::new()
+                    .add_filter("Skin Minecraft PNG", &["png"])
+                    .pick_file()
+                else {
+                    return Ok(json!({ "imported": false }));
+                };
+                let mut skins = self.skins.lock().unwrap();
+                let entry = skins.add_skin_from_file(&picked, &name, &variant)?;
+                Ok(json!({
+                    "imported": true,
+                    "skin": entry,
+                    "skins": skins.list_skins(),
+                }))
+            }
+            "import_skin_username" => {
+                let username = arg_str(args, 0, "");
+                let variant = arg_str(args, 1, "classic");
+                let mut skins = self.skins.lock().unwrap();
+                let entry = skins.import_skin_by_username(&username, &variant)?;
+                Ok(json!({
+                    "skin": entry,
+                    "skins": skins.list_skins(),
+                }))
+            }
+            "update_skin" => {
+                let skin_id = arg_str(args, 0, "");
+                let name = arg_str(args, 1, "");
+                let variant = arg_str(args, 2, "");
+                let mut skins = self.skins.lock().unwrap();
+                skins.update_skin(
+                    &skin_id,
+                    if name.is_empty() { None } else { Some(&name) },
+                    if variant.is_empty() { None } else { Some(&variant) },
+                )?;
+                Ok(Value::Array(skins.list_skins()))
+            }
+            "delete_skin" => {
+                let skin_id = arg_str(args, 0, "");
+                let mut skins = self.skins.lock().unwrap();
+                skins.delete_skin(&skin_id);
+                Ok(json!({
+                    "skins": skins.list_skins(),
+                    "active_skin": skins.get_active_skin(),
+                }))
+            }
+            "apply_skin" => {
+                let skin_id = arg_str(args, 0, "");
+                let account = {
+                    let mut cfg = self.config.lock().unwrap();
+                    let active = cfg.get_active_account();
+                    auth::ensure_valid_account(&mut cfg, &active)
+                };
+                let mut skins = self.skins.lock().unwrap();
+                let mut res = skins.apply_skin(&skin_id, &account)?;
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert("skins".into(), Value::Array(skins.list_skins()));
+                }
+                Ok(res)
+            }
+            "save_composited_skin" => {
+                let data_url = arg_str(args, 0, "");
+                let name = arg_str(args, 1, "Skin K4ZOKU");
+                let variant = arg_str(args, 2, "classic");
+                let apply_now = arg_bool(args, 3, true);
+                let Some(b64) = data_url.strip_prefix("data:image/png;base64,") else {
+                    return Err("Format PNG base64 invalide.".to_string());
+                };
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(b64)
+                    .map_err(|_| "Données PNG base64 invalides.".to_string())?;
+                let (entry, skins_list, uploaded) = {
+                    let account = if apply_now {
+                        let mut cfg = self.config.lock().unwrap();
+                        let active = cfg.get_active_account();
+                        Some(auth::ensure_valid_account(&mut cfg, &active))
+                    } else {
+                        None
+                    };
+                    let mut skins = self.skins.lock().unwrap();
+                    let entry = skins.add_skin_from_bytes(&raw, &name, &variant, "")?;
+                    let mut uploaded = false;
+                    if let Some(acc) = account {
+                        if let Some(id) = entry.get("id").and_then(|v| v.as_str()) {
+                            let applied = skins.apply_skin(id, &acc)?;
+                            uploaded = applied
+                                .get("uploaded_to_mojang")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                        }
+                    }
+                    (entry, skins.list_skins(), uploaded)
+                };
+                Ok(json!({
+                    "skin": entry,
+                    "skins": skins_list,
+                    "uploaded_to_mojang": uploaded,
+                }))
+            }
+
+            // --- Cosmetics ---
+            "get_cosmetics" => Ok(self.cosmetics.lock().unwrap().get_state()),
+            "equip_cosmetic" => {
+                let item_id = arg_str(args, 0, "");
+                let res = self.cosmetics.lock().unwrap().equip(&item_id)?;
+                self.sync_companion_all();
+                Ok(res)
+            }
+            "unequip_cosmetic_slot" => {
+                let slot = arg_str(args, 0, "");
+                let res = self.cosmetics.lock().unwrap().unequip_slot(&slot);
+                self.sync_companion_all();
+                Ok(res)
+            }
+            "clear_cosmetics" => {
+                let res = self.cosmetics.lock().unwrap().clear_all();
+                self.sync_companion_all();
+                Ok(res)
+            }
+            "set_cosmetics_color" => {
+                let hex = arg_str(args, 0, "#22c55e");
+                let res = self.cosmetics.lock().unwrap().set_color(&hex);
+                self.sync_companion_all();
+                Ok(res)
+            }
+            "save_cosmetics_preset" => {
+                let name = arg_str(args, 0, "");
+                Ok(self.cosmetics.lock().unwrap().save_preset(&name))
+            }
+            "apply_cosmetics_preset" => {
+                let preset_id = arg_str(args, 0, "");
+                let res = self.cosmetics.lock().unwrap().apply_preset(&preset_id)?;
+                self.sync_companion_all();
+                Ok(res)
+            }
+            "delete_cosmetics_preset" => {
+                let preset_id = arg_str(args, 0, "");
+                Ok(self.cosmetics.lock().unwrap().delete_preset(&preset_id))
+            }
+
+            // --- Local Discord-style Profile ---
+            "get_user_profile" => Ok(self.profile.lock().unwrap().get_profile()),
+            "update_user_profile" => {
+                let updates = arg_map(args, 0);
+                let res = self.profile.lock().unwrap().update_profile(&updates);
+                self.sync_companion_all();
+                Ok(res)
+            }
+            "pick_profile_image_dialog" => {
+                let kind = arg_str(args, 0, "avatar");
+                let Some(picked) = rfd::FileDialog::new()
+                    .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif"])
+                    .pick_file()
+                else {
+                    return Ok(json!({ "updated": false }));
+                };
+                let prof = self
+                    .profile
+                    .lock()
+                    .unwrap()
+                    .set_image_from_file(&kind, &picked)?;
+                Ok(json!({ "updated": true, "profile": prof }))
+            }
+            "clear_profile_image" => {
+                let kind = arg_str(args, 0, "avatar");
+                self.profile.lock().unwrap().clear_image(&kind)
+            }
+
+            // --- Modrinth, Turbo Optimizer & Modpacks ---
+            "search_modrinth" => {
+                let query = arg_str(args, 0, "");
+                let project_type = arg_str(args, 1, "mod");
+                let mc_version = arg_str(args, 2, "");
+                let loader = arg_str(args, 3, "");
+                let category = arg_str(args, 4, "");
+                let sort_by = arg_str(args, 5, "");
+                let hits = search_projects(
+                    &query,
+                    &project_type,
+                    &mc_version,
+                    &loader,
+                    20,
+                    &category,
+                    &sort_by,
+                )?;
+                Ok(Value::Array(hits))
+            }
+            "install_modrinth_project" => {
+                let project_id = arg_str(args, 0, "");
+                let instance_id = arg_str(args, 1, "");
+                let project_type = arg_str(args, 2, "mod");
+                let inst = self
+                    .instances
+                    .get_instance(&instance_id)
+                    .ok_or("Instance introuvable")?;
+                let gdir = self.instances.instance_game_dir(&instance_id);
+                let mut visited = HashSet::new();
+                install_project_to_instance(
+                    &project_id,
+                    &gdir,
+                    &inst.mc_version,
+                    &inst.loader,
+                    &project_type,
+                    true,
+                    &mut visited,
+                )
+            }
+            "install_fps_boost" => {
+                let instance_id = arg_str(args, 0, "");
+                self.start_optimize_instance(instance_id, "balanced".to_string(), true)
+            }
+            "optimize_instance" => {
+                let instance_id = arg_str(args, 0, "");
+                let profile = arg_str(args, 1, "balanced");
+                let install_mods = arg_bool(args, 2, true);
+                self.start_optimize_instance(instance_id, profile, install_mods)
+            }
+            "install_modpack_from_modrinth" => {
+                let project_id = arg_str(args, 0, "");
+                let title = arg_str(args, 1, "Modpack");
+                let api = Arc::clone(self);
+                std::thread::spawn(move || {
+                    let cache_dir = api.config.lock().unwrap().cache_dir();
+                    let cb = |msg: &str, cur: usize, tot: usize| {
+                        api.emit(
+                            "progress",
+                            json!({"message": msg, "current": cur, "total": tot}),
+                        );
+                    };
+                    match install_modrinth_modpack(
+                        &project_id,
+                        &title,
+                        &api.instances,
+                        &cache_dir,
+                        Some(&cb),
+                    ) {
+                        Ok(created) => {
+                            if let Some(id) = created.get("id").and_then(|v| v.as_str()) {
+                                let mut m = Map::new();
+                                m.insert("active_instance_id".into(), Value::from(id));
+                                api.config.lock().unwrap().update_settings(&m);
+                            }
+                            api.emit(
+                                "modpack_installed",
+                                json!({
+                                    "instance": created,
+                                    "instances": api.instances.list_instances(),
+                                }),
+                            );
+                        }
+                        Err(e) => api.emit("error", json!({"message": e})),
+                    }
+                });
+                Ok(json!({ "started": true }))
+            }
+            "import_mrpack_dialog" => {
+                let Some(picked) = rfd::FileDialog::new()
+                    .add_filter("Modpack Modrinth", &["mrpack"])
+                    .pick_file()
+                else {
+                    return Ok(json!({ "started": false }));
+                };
+                let api = Arc::clone(self);
+                std::thread::spawn(move || {
+                    let cb = |msg: &str, cur: usize, tot: usize| {
+                        api.emit(
+                            "progress",
+                            json!({"message": msg, "current": cur, "total": tot}),
+                        );
+                    };
+                    match install_mrpack_file(&picked, &api.instances, "", Some(&cb)) {
+                        Ok(created) => {
+                            if let Some(id) = created.get("id").and_then(|v| v.as_str()) {
+                                let mut m = Map::new();
+                                m.insert("active_instance_id".into(), Value::from(id));
+                                api.config.lock().unwrap().update_settings(&m);
+                            }
+                            api.emit(
+                                "modpack_installed",
+                                json!({
+                                    "instance": created,
+                                    "instances": api.instances.list_instances(),
+                                }),
+                            );
+                        }
+                        Err(e) => api.emit("error", json!({"message": e})),
+                    }
+                });
+                Ok(json!({ "started": true }))
+            }
+            "export_instance_mrpack_dialog" => {
+                let instance_id = arg_str(args, 0, "");
+                let Some(inst) = self.instances.get_instance(&instance_id) else {
+                    return Ok(json!({ "exported": false }));
+                };
+                let Some(mut dest) = rfd::FileDialog::new()
+                    .set_file_name(format!("{}.mrpack", inst.id))
+                    .add_filter("Modpack Modrinth", &["mrpack"])
+                    .save_file()
+                else {
+                    return Ok(json!({ "exported": false }));
+                };
+                if dest
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| !s.eq_ignore_ascii_case("mrpack"))
+                    .unwrap_or(true)
+                {
+                    dest.set_extension("mrpack");
+                }
+                let gdir = self.instances.instance_game_dir(&instance_id);
+                let mut out = export_instance_mrpack(&inst, &gdir, &dest, true)?;
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("exported".into(), Value::Bool(true));
+                }
+                Ok(out)
+            }
+
+            // --- Accounts ---
+            "add_offline_account" => {
+                let username = arg_str(args, 0, "Steve");
+                let mut cfg = self.config.lock().unwrap();
+                let acc = auth::add_offline_account(&mut cfg, &username);
+                Ok(json!({
+                    "active_account": acc,
+                    "accounts": cfg.accounts,
+                }))
+            }
+            "select_account" => {
+                let account_id = arg_str(args, 0, "");
+                let mut cfg = self.config.lock().unwrap();
+                let mut m = Map::new();
+                m.insert("active_account_id".into(), Value::from(account_id));
+                cfg.update_settings(&m);
+                Ok(json!({ "active_account": cfg.get_active_account() }))
+            }
+            "remove_account" => {
+                let account_id = arg_str(args, 0, "");
+                let mut cfg = self.config.lock().unwrap();
+                auth::remove_account(&mut cfg, &account_id);
+                Ok(json!({
+                    "active_account": cfg.get_active_account(),
+                    "accounts": cfg.accounts,
+                }))
+            }
+            "start_microsoft_login" => {
+                let client_id = self
+                    .config
+                    .lock()
+                    .unwrap()
+                    .settings
+                    .azure_client_id
+                    .clone();
+                let flow = auth::start_microsoft_device_flow(&client_id)?;
+                let device_code = flow
+                    .get("device_code")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let interval = flow.get("interval").and_then(|v| v.as_u64()).unwrap_or(5);
+                let user_code = flow
+                    .get("user_code")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let verification_uri = flow
+                    .get("verification_uri")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+
+                let api = Arc::clone(self);
+                std::thread::spawn(move || {
+                    match auth::complete_microsoft_device_flow(&client_id, &device_code, interval) {
+                        Ok(acc) => {
+                            let (active, accounts) = {
+                                let mut cfg = api.config.lock().unwrap();
+                                let saved = auth::save_microsoft_account(&mut cfg, acc);
+                                (saved, cfg.accounts.clone())
+                            };
+                            api.emit(
+                                "ms_login_success",
+                                json!({
+                                    "active_account": active,
+                                    "accounts": accounts,
+                                }),
+                            );
+                        }
+                        Err(e) => api.emit("ms_login_error", json!({ "message": e })),
+                    }
+                });
+
+                Ok(json!({
+                    "user_code": user_code,
+                    "verification_uri": verification_uri,
+                }))
+            }
+
+            // --- Launch & Stop ---
+            "launch_game" => {
+                let instance_id = arg_str(args, 0, "");
+                let quick_join_server = arg_str(args, 1, "");
+                self.start_launch_game(instance_id, quick_join_server)
+            }
+            "stop_game" => {
+                let stopped = self.tracker.stop_game();
+                Ok(json!({ "stopped": stopped }))
+            }
+
+            other => Err(format!("Méthode API inconnue : {other}")),
+        }
+    }
+
+    fn start_optimize_instance(
+        self: &Arc<Self>,
+        instance_id: String,
+        profile: String,
+        install_mods: bool,
+    ) -> Result<Value, String> {
+        if self.instances.get_instance(&instance_id).is_none() {
+            return Err("Instance introuvable".to_string());
+        }
+        let api = Arc::clone(self);
+        std::thread::spawn(move || {
+            let res = (|| -> Result<Value, String> {
+                let mut current = api
+                    .instances
+                    .get_instance(&instance_id)
+                    .ok_or("Instance introuvable")?;
+                let mut upgraded = false;
+                if install_mods && current.loader == "vanilla" {
+                    api.emit(
+                        "progress",
+                        json!({
+                            "message": format!("Conversion vers Fabric ({})...", current.mc_version),
+                            "current": 1,
+                            "total": 14,
+                        }),
+                    );
+                    current = api.instances.upgrade_to_fabric(&instance_id)?;
+                    upgraded = true;
+                }
+
+                let mut installed_mods = Vec::new();
+                let mut skipped_mods = Vec::new();
+                let gdir = api.instances.instance_game_dir(&instance_id);
+                if install_mods && current.loader != "vanilla" {
+                    let cb = |msg: &str, cur: usize, tot: usize| {
+                        api.emit(
+                            "progress",
+                            json!({"message": msg, "current": cur, "total": tot + 1}),
+                        );
+                    };
+                    let (ins, sk) = install_fps_boost_pack(
+                        &gdir,
+                        &current.mc_version,
+                        &current.loader,
+                        Some(&cb),
+                    )?;
+                    installed_mods = ins;
+                    skipped_mods = sk;
+                }
+
+                api.emit(
+                    "progress",
+                    json!({
+                        "message": "Optimisation options.txt, Sodium & compteur FPS...",
+                        "current": 98,
+                        "total": 100,
+                    }),
+                );
+                let prof_res = apply_performance_profile(&gdir, &profile)?;
+                let mut m = Map::new();
+                m.insert("auto_jvm_tuning".into(), Value::Bool(true));
+                let updated_settings = api.config.lock().unwrap().update_settings(&m);
+
+                Ok(json!({
+                    "instance_id": instance_id,
+                    "upgraded_to_fabric": upgraded,
+                    "profile": prof_res.get("label").cloned().unwrap_or(json!("")),
+                    "installed": installed_mods,
+                    "skipped": skipped_mods,
+                    "instances": api.instances.list_instances(),
+                    "settings": updated_settings,
+                }))
+            })();
+
+            match res {
+                Ok(payload) => api.emit("fps_boost_done", payload),
+                Err(e) => api.emit("error", json!({ "message": e })),
+            }
+        });
+        Ok(json!({ "started": true }))
+    }
+
+    fn start_launch_game(
+        self: &Arc<Self>,
+        instance_id: String,
+        quick_join_server: String,
+    ) -> Result<Value, String> {
+        if self.launching.load(Ordering::SeqCst) || self.game_running.load(Ordering::SeqCst) {
+            return Ok(json!({
+                "started": false,
+                "message": "Minecraft est déjà en cours de lancement ou ouvert.",
+            }));
+        }
+        self.launching.store(true, Ordering::SeqCst);
+        let api = Arc::clone(self);
+
+        std::thread::spawn(move || {
+            let (cfg_snapshot, account) = {
+                let mut cfg = api.config.lock().unwrap();
+                let active = cfg.get_active_account();
+                let valid = auth::ensure_valid_account(&mut cfg, &active);
+                (cfg.clone(), valid)
+            };
+            let cos_snapshot = api.cosmetics.lock().unwrap().clone();
+            let prof_snapshot = api.profile.lock().unwrap().clone();
+            let inst_opt = api.instances.get_instance(&instance_id);
+
+            let api_prog = Arc::clone(&api);
+            let prog_cb = move |msg: &str, cur: usize, tot: usize| {
+                api_prog.emit(
+                    "progress",
+                    json!({"message": msg, "current": cur, "total": tot}),
+                );
+            };
+            let api_log = Arc::clone(&api);
+            let log_cb: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |line: String| {
+                api_log.queue_log(line);
+            });
+            let api_exit = Arc::clone(&api);
+            let exit_cb: Arc<dyn Fn(i32, Option<Value>) + Send + Sync> =
+                Arc::new(move |code: i32, diagnosis: Option<Value>| {
+                    api_exit.launching.store(false, Ordering::SeqCst);
+                    api_exit.game_running.store(false, Ordering::SeqCst);
+                    {
+                        let mut cos = api_exit.cosmetics.lock().unwrap();
+                        for inst in api_exit.instances.all_instances_raw() {
+                            if inst.loader == "fabric" || inst.loader == "quilt" {
+                                read_companion_cosmetics_back(
+                                    &api_exit.instances.instance_game_dir(&inst.id),
+                                    &mut cos,
+                                );
+                            }
+                        }
+                    }
+                    let cfg = api_exit.config.lock().unwrap();
+                    if cfg.settings.discord_rpc && !cfg.settings.discord_app_id.is_empty() {
+                        api_exit.discord.update_presence_async(
+                            "Dans le menu".to_string(),
+                            format!("KZ-Luncher v{APP_VERSION}"),
+                            false,
+                        );
+                    }
+                    drop(cfg);
+                    let cos_state = api_exit.cosmetics.lock().unwrap().get_state();
+                    api_exit.emit(
+                        "game_exited",
+                        json!({
+                            "code": code,
+                            "diagnosis": diagnosis,
+                            "instances": api_exit.instances.list_instances(),
+                            "cosmetics": cos_state,
+                        }),
+                    );
+                });
+
+            let spawn_res = prepare_and_spawn_minecraft(
+                &instance_id,
+                &quick_join_server,
+                &cfg_snapshot,
+                &api.instances,
+                &account,
+                &cos_snapshot,
+                &prof_snapshot,
+                &api.mojang,
+                Arc::clone(&api.tracker),
+                &prog_cb,
+                log_cb,
+                exit_cb,
+            );
+
+            match spawn_res {
+                Ok(()) => {
+                    api.launching.store(false, Ordering::SeqCst);
+                    api.game_running.store(true, Ordering::SeqCst);
+                    api.emit(
+                        "game_started",
+                        json!({
+                            "instance_id": instance_id,
+                            "server": quick_join_server,
+                        }),
+                    );
+                    if let Some(inst) = inst_opt {
+                        if cfg_snapshot.settings.discord_rpc
+                            && !cfg_snapshot.settings.discord_app_id.is_empty()
+                        {
+                            let srv = if quick_join_server.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" · {quick_join_server}")
+                            };
+                            api.discord.update_presence_async(
+                                format!("Joue : {}", inst.name),
+                                format!("MC {} ({}){srv}", inst.mc_version, inst.loader),
+                                true,
+                            );
+                        }
+                    }
+                    if cfg_snapshot.settings.minimize_on_launch {
+                        (api.event_sink)(UiEvent::Minimize);
+                    }
+                }
+                Err(e) => {
+                    api.launching.store(false, Ordering::SeqCst);
+                    api.game_running.store(false, Ordering::SeqCst);
+                    api.emit("launch_error", json!({ "message": e }));
+                }
+            }
+        });
+
+        Ok(json!({ "started": true }))
+    }
+}

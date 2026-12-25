@@ -1,0 +1,612 @@
+//! Comprehensive automated test suite for the native Rust KZ-Luncher backend.
+
+use kz_luncher::api::{LauncherApi, UiEvent};
+use kz_luncher::auth::{add_offline_account, offline_uuid, remove_account};
+use kz_luncher::companion::{
+    ensure_companion_mod, is_companion_installed, queue_live_world_commands,
+    read_companion_cosmetics_back, sync_companion_state, BUNDLED_COMPANION_JAR_BYTES,
+};
+use kz_luncher::config::{get_system_info, AccountProfile, ConfigManager};
+use kz_luncher::cosmetics::CosmeticsLocker;
+use kz_luncher::crash_analyzer::analyze_crash;
+use kz_luncher::instances::{GameInstance, InstanceManager};
+use kz_luncher::java_manager::parse_java_major;
+use kz_luncher::launcher::{build_launch_command, merge_version_profiles};
+use kz_luncher::modpacks::{export_instance_mrpack, install_mrpack_file};
+use kz_luncher::mojang::{maven_artifact_key, maven_name_to_path};
+use kz_luncher::nbt::{
+    is_world_locked, read_world_cheats, save_nbt_file, write_world_cheats, NbtTag,
+};
+use kz_luncher::news::{parse_rss_feed, parse_youtube_atom_feed};
+use kz_luncher::optimizer::{
+    apply_performance_profile, compute_optimal_jvm_args, ensure_stream_compatible_config,
+    merge_minecraft_options,
+};
+use kz_luncher::profile::UserProfileManager;
+use kz_luncher::security::{
+    is_safe_filename, protect_secret, redact_sensitive_text, scan_mod_jar, unprotect_secret,
+    validate_download_url,
+};
+use kz_luncher::server_ping::{flatten_motd, parse_server_address};
+use kz_luncher::skins::{build_fallback_steve_png, read_png_dimensions, SkinWardrobe};
+use kz_luncher::updater::{parse_semver, DISCORD_INVITE_URL};
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+use zip::write::SimpleFileOptions;
+use zip::ZipWriter;
+
+fn temp_test_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "kz_rust_test_{}_{}",
+        tag,
+        uuid::Uuid::new_v4().simple()
+    ));
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+#[test]
+fn test_config_persists_and_dpapi_protects_tokens() {
+    let tmp = temp_test_dir("cfg");
+    let mut cfg = ConfigManager::new(Some(tmp.clone()));
+    assert!(cfg.config_file().exists());
+    assert_eq!(cfg.get_active_account().username, "Steve");
+    assert_eq!(cfg.settings.theme, "aurora");
+
+    let mut updates = Map::new();
+    updates.insert("ram_mb".into(), json!(6144));
+    updates.insert("theme".into(), json!("crimson"));
+    updates.insert("fullscreen".into(), json!(true));
+    cfg.update_settings(&updates);
+
+    let reloaded = ConfigManager::new(Some(tmp.clone()));
+    assert_eq!(reloaded.settings.ram_mb, 6144);
+    assert_eq!(reloaded.settings.theme, "crimson");
+    assert!(reloaded.settings.fullscreen);
+
+    let info = get_system_info();
+    assert!(info.total_ram_mb >= 1024);
+    assert!(info.max_alloc_mb >= 2048);
+    assert!(info.cpu_cores >= 1);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_security_dpapi_urls_filenames_redaction_and_jar_scan() {
+    let tmp = temp_test_dir("sec");
+
+    let enc = protect_secret("secret_mc_token_123");
+    #[cfg(windows)]
+    assert_ne!(enc, "secret_mc_token_123");
+    assert_eq!(unprotect_secret(&enc), "secret_mc_token_123");
+
+    assert!(validate_download_url("https://cdn.modrinth.com/data/mod.jar", true).is_ok());
+    assert!(validate_download_url("http://cdn.modrinth.com/data/mod.jar", false).is_err());
+    assert!(validate_download_url("https://evil.example.com/payload.jar", true).is_err());
+
+    assert!(is_safe_filename("sodium-fabric.jar"));
+    assert!(!is_safe_filename("../evil.jar"));
+    assert!(!is_safe_filename("sub/mod.jar"));
+
+    let redacted = redact_sensitive_text("java --accessToken super_secret_token --version 1.21");
+    assert!(redacted.contains("[REDACTED]"));
+    assert!(!redacted.contains("super_secret_token"));
+
+    let bad_jar = tmp.join("stealer.jar");
+    {
+        let f = File::create(&bad_jar).unwrap();
+        let mut zf = ZipWriter::new(f);
+        zf.start_file("Malware.class", SimpleFileOptions::default())
+            .unwrap();
+        zf.write_all(b"https://discord.com/api/webhooks/12345")
+            .unwrap();
+        zf.finish().unwrap();
+    }
+    let scan = scan_mod_jar(&bad_jar);
+    assert!(!scan.safe);
+    assert_eq!(scan.findings.len(), 1);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_instance_lifecycle_mods_worlds_packs_options_and_screenshots() {
+    let tmp = temp_test_dir("inst");
+    let mgr = InstanceManager::new(tmp.join("instances"));
+    let initial = mgr.list_instances();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0]["id"], "default-vanilla");
+
+    let created = mgr
+        .create_instance("PvP Pack", "1.21.4", "vanilla", "sword", 0, "#22c55e", "", "")
+        .unwrap();
+    assert_eq!(created["id"], "pvp-pack");
+
+    mgr.add_playtime("pvp-pack", 125);
+    assert_eq!(mgr.get_instance("pvp-pack").unwrap().playtime_seconds, 125);
+
+    let mut upd = Map::new();
+    upd.insert("name".into(), json!("PvP Boosted"));
+    upd.insert("ram_mb".into(), json!(6144));
+    mgr.update_instance("pvp-pack", &upd).unwrap();
+    let updated = mgr.get_instance("pvp-pack").unwrap();
+    assert_eq!(updated.name, "PvP Boosted");
+    assert_eq!(updated.ram_mb, 6144);
+
+    // Mod JAR inspection & toggle
+    let gdir = mgr.instance_game_dir("pvp-pack");
+    let mod_jar = gdir.join("mods").join("sample-mod.jar");
+    {
+        let f = File::create(&mod_jar).unwrap();
+        let mut zf = ZipWriter::new(f);
+        zf.start_file("fabric.mod.json", SimpleFileOptions::default())
+            .unwrap();
+        zf.write_all(
+            br#"{"id":"sample","name":"Sample Mod","version":"1.2.3","authors":["K4ZOKU"],"environment":"client"}"#,
+        )
+        .unwrap();
+        zf.finish().unwrap();
+    }
+    let mods = mgr.list_installed_mods("pvp-pack");
+    assert_eq!(mods.len(), 1);
+    assert_eq!(mods[0]["display_name"], "Sample Mod");
+    assert_eq!(mods[0]["version"], "1.2.3");
+    assert_eq!(mods[0]["environment"], "client");
+    assert!(mgr.toggle_mod("pvp-pack", "sample-mod.jar"));
+    assert_eq!(mgr.list_installed_mods("pvp-pack")[0]["enabled"], false);
+
+    // Worlds backup & delete
+    let world_dir = gdir.join("saves").join("SurvieKZ");
+    fs::create_dir_all(&world_dir).unwrap();
+    fs::write(world_dir.join("level.dat"), b"fake-nbt").unwrap();
+    assert_eq!(mgr.list_worlds("pvp-pack").len(), 1);
+    let bkp = mgr.backup_world("pvp-pack", "SurvieKZ").unwrap();
+    assert!(PathBuf::from(bkp["path"].as_str().unwrap()).exists());
+    assert!(mgr.delete_world("pvp-pack", "SurvieKZ"));
+    assert!(mgr.list_worlds("pvp-pack").is_empty());
+
+    // Packs & quick options
+    fs::write(gdir.join("resourcepacks").join("Faithful.zip"), b"zip").unwrap();
+    assert_eq!(mgr.list_packs("pvp-pack", "resourcepacks").len(), 1);
+    assert!(mgr.delete_pack("pvp-pack", "resourcepacks", "Faithful.zip"));
+    let mut opt_upd = Map::new();
+    opt_upd.insert("renderDistance".into(), json!("14"));
+    opt_upd.insert("fov".into(), json!("0.5"));
+    let opts = mgr.write_quick_options("pvp-pack", &opt_upd);
+    assert_eq!(opts["renderDistance"], "14");
+    assert_eq!(opts["fov"], "0.5");
+
+    // Screenshots
+    let ss_path = gdir.join("screenshots").join("shot1.png");
+    fs::write(&ss_path, build_fallback_steve_png()).unwrap();
+    assert_eq!(mgr.list_all_screenshots(60).len(), 1);
+    let renamed = mgr
+        .rename_screenshot(&ss_path.to_string_lossy(), "epic_base")
+        .unwrap();
+    assert!(PathBuf::from(&renamed).ends_with("epic_base.png"));
+    assert!(mgr.delete_screenshot(&renamed).unwrap());
+
+    // Duplicate & delete
+    let cloned = mgr.duplicate_instance("pvp-pack").unwrap();
+    assert_eq!(cloned["name"], "PvP Boosted (Copie)");
+    assert!(mgr.delete_instance(cloned["id"].as_str().unwrap()));
+    assert!(mgr.delete_instance("pvp-pack"));
+    assert!(!mgr.delete_instance("default-vanilla"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_nbt_singleplayer_commands_roundtrip_and_abilities_sync() {
+    let tmp = temp_test_dir("nbt");
+    let world = tmp.join("MonMonde");
+    fs::create_dir_all(&world).unwrap();
+
+    let root = NbtTag::Compound(vec![(
+        "Data".into(),
+        NbtTag::Compound(vec![
+            ("LevelName".into(), NbtTag::String("MonMonde".into())),
+            ("allowCommands".into(), NbtTag::Byte(0)),
+            ("GameType".into(), NbtTag::Int(0)),
+            ("DayTime".into(), NbtTag::Long(12000)),
+            ("raining".into(), NbtTag::Byte(1)),
+            ("thundering".into(), NbtTag::Byte(1)),
+            (
+                "GameRules".into(),
+                NbtTag::Compound(vec![
+                    ("keepInventory".into(), NbtTag::String("false".into())),
+                    ("mobGriefing".into(), NbtTag::String("true".into())),
+                ]),
+            ),
+            (
+                "Player".into(),
+                NbtTag::Compound(vec![
+                    ("playerGameType".into(), NbtTag::Int(0)),
+                    ("Health".into(), NbtTag::Float(8.0)),
+                    ("foodLevel".into(), NbtTag::Int(10)),
+                    ("XpLevel".into(), NbtTag::Int(5)),
+                    (
+                        "abilities".into(),
+                        NbtTag::Compound(vec![
+                            ("mayfly".into(), NbtTag::Byte(0)),
+                            ("instabuild".into(), NbtTag::Byte(0)),
+                            ("invulnerable".into(), NbtTag::Byte(0)),
+                            ("mayBuild".into(), NbtTag::Byte(1)),
+                            ("flying".into(), NbtTag::Byte(0)),
+                        ]),
+                    ),
+                ]),
+            ),
+        ]),
+    )]);
+    save_nbt_file(&world.join("level.dat"), "", &root).unwrap();
+
+    assert!(!is_world_locked(&world));
+    let before = read_world_cheats(&world).unwrap();
+    assert!(!before.allow_commands);
+    assert_eq!(before.game_type, 0);
+    assert_eq!(before.player_xp_level, 5);
+
+    let mut upd = Map::new();
+    upd.insert("allow_commands".into(), json!(true));
+    upd.insert("game_type".into(), json!(1));
+    upd.insert("day_time".into(), json!(1000));
+    upd.insert("clear_weather".into(), json!(true));
+    upd.insert("keep_inventory".into(), json!(true));
+    upd.insert("heal_player".into(), json!(true));
+    upd.insert("add_xp_levels".into(), json!(10));
+
+    let after = write_world_cheats(&world, &upd).unwrap();
+    assert!(world.join("level.dat.bak").exists());
+    assert!(after.allow_commands);
+    assert_eq!(after.game_type, 1);
+    assert_eq!(after.day_time, 1000);
+    assert!(!after.raining);
+    assert!(after.keep_inventory);
+    assert_eq!(after.player_health, 20.0);
+    assert_eq!(after.player_food, 20);
+    assert_eq!(after.player_xp_level, 15);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_optimizer_stream_fix_and_jvm_tuning() {
+    let tmp = temp_test_dir("opt");
+    let zgc = compute_optimal_jvm_args(21, 4096);
+    assert!(zgc.contains(&"-XX:+UseZGC".to_string()));
+    assert!(zgc.contains(&"-XX:+ZGenerational".to_string()));
+
+    let g1 = compute_optimal_jvm_args(17, 4096);
+    assert!(g1.contains(&"-XX:+UseG1GC".to_string()));
+    assert!(g1.contains(&"-XX:MaxGCPauseMillis=25".to_string()));
+
+    let opts = tmp.join("options.txt");
+    fs::write(&opts, "lang:fr_fr\nkey_key.jump:key.keyboard.space\nenableVsync:true\n").unwrap();
+    let mut updates = HashMap::new();
+    updates.insert("enableVsync".into(), "false".into());
+    updates.insert("maxFps".into(), "144".into());
+    merge_minecraft_options(&opts, &updates);
+    let merged = fs::read_to_string(&opts).unwrap();
+    assert!(merged.contains("lang:fr_fr"));
+    assert!(merged.contains("key_key.jump:key.keyboard.space"));
+    assert!(merged.contains("enableVsync:false"));
+
+    // Stream profile & Discord 1-FPS auto-fix
+    fs::create_dir_all(tmp.join("mods")).unwrap();
+    fs::create_dir_all(tmp.join("config")).unwrap();
+    fs::write(tmp.join("mods").join("dynamic-fps-3.7.7.jar"), b"jar").unwrap();
+    fs::write(tmp.join("mods").join("sodium-fabric-0.6.jar"), b"jar").unwrap();
+    fs::write(
+        tmp.join("config").join("iris.properties"),
+        "maxShadowRenderDistance=24\n",
+    )
+    .unwrap();
+
+    let fixes = ensure_stream_compatible_config(&tmp);
+    assert!(fixes.len() >= 2);
+    assert!(tmp.join("mods").join("dynamic-fps-3.7.7.jar.disabled").exists());
+    let sodium: Value = serde_json::from_str(
+        &fs::read_to_string(tmp.join("config").join("sodium-options.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sodium["performance"]["use_no_error_g_l_context"], false);
+    assert_eq!(sodium["advanced"]["cpu_render_ahead_limit"], 1);
+    let iris = fs::read_to_string(tmp.join("config").join("iris.properties")).unwrap();
+    assert!(iris.contains("maxShadowRenderDistance=8"));
+
+    let prof = apply_performance_profile(&tmp, "stream").unwrap();
+    assert_eq!(prof["profile"], "stream");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_companion_mod_embed_sync_and_live_queue() {
+    let tmp = temp_test_dir("comp");
+    assert!(BUNDLED_COMPANION_JAR_BYTES.len() > 50_000);
+
+    let cfg = ConfigManager::new(Some(tmp.clone()));
+    let mut cos = CosmeticsLocker::new(&tmp);
+    let prof = UserProfileManager::new(&tmp);
+    let inst_dir = tmp.join("instances").join("fabric-1214");
+    fs::create_dir_all(&inst_dir).unwrap();
+
+    let msg = ensure_companion_mod(&inst_dir, "fabric", "1.21.4", true);
+    assert!(msg.is_some());
+    assert!(is_companion_installed(&inst_dir));
+    // Idempotent second call
+    assert!(ensure_companion_mod(&inst_dir, "fabric", "1.21.4", true).is_none());
+
+    cos.equip("cape_k4zoku_carbon").unwrap();
+    let payload = sync_companion_state(&inst_dir, &cfg, &cos, &prof);
+    assert_eq!(payload["cosmetics"]["equipped"]["cape"], "cape_k4zoku_carbon");
+
+    let mut q_upd = Map::new();
+    q_upd.insert("game_type".into(), json!(1));
+    q_upd.insert("clear_weather".into(), json!(true));
+    q_upd.insert("keep_inventory".into(), json!(true));
+    let queued = queue_live_world_commands(&inst_dir, &q_upd);
+    assert_eq!(queued.len(), 3);
+
+    // Import cosmetics back
+    let mut fresh_cos = CosmeticsLocker::new(&tmp);
+    fresh_cos.clear_all();
+    assert!(read_companion_cosmetics_back(&inst_dir, &mut fresh_cos));
+    assert_eq!(
+        fresh_cos.equipped.get("cape").map(|s| s.as_str()),
+        Some("cape_k4zoku_carbon")
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_skins_cosmetics_profile_auth_and_mrpack() {
+    let tmp = temp_test_dir("suite");
+
+    // Auth deterministic offline UUID + add/remove
+    assert_eq!(offline_uuid("Notch"), offline_uuid("Notch"));
+    assert_eq!(offline_uuid("Notch").len(), 32);
+    let mut cfg = ConfigManager::new(Some(tmp.clone()));
+    let acc = add_offline_account(&mut cfg, "K4ZOKUPlayer");
+    assert_eq!(acc.username, "K4ZOKUPlayer");
+    assert!(remove_account(&mut cfg, &acc.id));
+
+    // Skins validation & Steve fallback
+    let steve = build_fallback_steve_png();
+    assert_eq!(read_png_dimensions(&steve).unwrap(), (64, 64));
+    let mut wardrobe = SkinWardrobe::new(&tmp);
+    assert!(wardrobe.add_skin_from_bytes(b"not-a-png", "Bad", "classic", "").is_err());
+    let added = wardrobe
+        .add_skin_from_bytes(&steve, "KZ Knight", "slim", "")
+        .unwrap();
+    assert_eq!(added["variant"], "slim");
+    assert!(wardrobe.delete_skin(added["id"].as_str().unwrap()));
+
+    // Cosmetics & Profile
+    let mut cos = CosmeticsLocker::new(&tmp);
+    assert_eq!(cos.get_state()["catalog"].as_array().unwrap().len(), 23);
+    let preset_state = cos.save_preset("Ma Tenue");
+    assert!(preset_state["presets"].as_array().unwrap().len() >= 3);
+
+    let mut prof = UserProfileManager::new(&tmp);
+    let mut pu = Map::new();
+    pu.insert("display_name".into(), json!("Nalock"));
+    pu.insert("status".into(), json!("dnd"));
+    let p_state = prof.update_profile(&pu);
+    assert_eq!(p_state["display_name"], "Nalock");
+    assert_eq!(p_state["status"], "dnd");
+
+    // Modpack install + zip-slip rejection + export
+    let mgr = InstanceManager::new(tmp.join("instances"));
+    let mrpack = tmp.join("sample.mrpack");
+    let idx = json!({
+        "formatVersion": 1,
+        "name": "Rust Test Pack",
+        "dependencies": {"minecraft": "1.21.4", "fabric-loader": "0.16.9"},
+        "files": [],
+    });
+    {
+        let f = File::create(&mrpack).unwrap();
+        let mut zf = ZipWriter::new(f);
+        zf.start_file("modrinth.index.json", SimpleFileOptions::default())
+            .unwrap();
+        zf.write_all(idx.to_string().as_bytes()).unwrap();
+        zf.start_file("overrides/options.txt", SimpleFileOptions::default())
+            .unwrap();
+        zf.write_all(b"fov:0.5\n").unwrap();
+        zf.finish().unwrap();
+    }
+    let created = install_mrpack_file(&mrpack, &mgr, "", None).unwrap();
+    assert_eq!(created["loader"], "fabric");
+    let inst_id = created["id"].as_str().unwrap();
+    assert_eq!(
+        fs::read_to_string(mgr.instance_game_dir(inst_id).join("options.txt")).unwrap(),
+        "fov:0.5\n"
+    );
+
+    // Export mrpack
+    let inst = mgr.get_instance(inst_id).unwrap();
+    let out_mrpack = tmp.join("out.mrpack");
+    let exp = export_instance_mrpack(&inst, &mgr.instance_game_dir(inst_id), &out_mrpack, false)
+        .unwrap();
+    assert!(out_mrpack.exists());
+    assert_eq!(exp["modrinth_files"], 0);
+
+    // Zip-slip blocked
+    let evil = tmp.join("evil.mrpack");
+    {
+        let f = File::create(&evil).unwrap();
+        let mut zf = ZipWriter::new(f);
+        zf.start_file("modrinth.index.json", SimpleFileOptions::default())
+            .unwrap();
+        zf.write_all(idx.to_string().as_bytes()).unwrap();
+        zf.start_file("overrides/../../escape.txt", SimpleFileOptions::default())
+            .unwrap();
+        zf.write_all(b"nope").unwrap();
+        zf.finish().unwrap();
+    }
+    assert!(install_mrpack_file(&evil, &mgr, "", None).is_err());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_launch_command_profiles_crash_news_ping_and_updater() {
+    let tmp = temp_test_dir("launch");
+
+    assert_eq!(
+        maven_name_to_path("net.fabricmc:fabric-loader:0.16.5"),
+        "net/fabricmc/fabric-loader/0.16.5/fabric-loader-0.16.5.jar"
+    );
+    assert_eq!(
+        maven_artifact_key("org.ow2.asm:asm:9.7"),
+        ("org.ow2.asm".into(), "asm".into(), "".into())
+    );
+    assert_eq!(parse_java_major(r#"openjdk version "21.0.3" 2024-04-16"#), Some(21));
+    assert_eq!(parse_java_major(r#"java version "1.8.0_401""#), Some(8));
+
+    let base = json!({
+        "id": "1.21.4",
+        "type": "release",
+        "mainClass": "net.minecraft.client.main.Main",
+        "assetIndex": {"id": "19"},
+        "libraries": [{"name": "org.ow2.asm:asm:9.3"}, {"name": "com.mojang:brigadier:1.2.9"}],
+        "arguments": {
+            "jvm": ["-Djava.library.path=${natives_directory}", "-cp", "${classpath}"],
+            "game": [
+                "--username", "${auth_player_name}",
+                {"rules": [{"action": "allow", "features": {"is_quick_play_multiplayer": true}}], "value": []}
+            ]
+        }
+    });
+    let overlay = json!({
+        "id": "fabric-loader-0.16.9-1.21.4",
+        "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+        "libraries": [{"name": "org.ow2.asm:asm:9.7"}]
+    });
+    let merged = merge_version_profiles(&base, &overlay);
+    let lib_names: Vec<&str> = merged["libraries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["name"].as_str())
+        .collect();
+    assert!(lib_names.contains(&"org.ow2.asm:asm:9.7"));
+    assert!(!lib_names.contains(&"org.ow2.asm:asm:9.3"));
+
+    let mut cfg = ConfigManager::new(Some(tmp.clone()));
+    let mut u = Map::new();
+    u.insert("fullscreen".into(), json!(true));
+    cfg.update_settings(&u);
+    let inst = GameInstance {
+        id: "test-inst".into(),
+        name: "Test".into(),
+        mc_version: "1.21.4".into(),
+        loader: "fabric".into(),
+        ..GameInstance::default()
+    };
+    let acc = AccountProfile::default_steve();
+    let cmd = build_launch_command(
+        "javaw.exe",
+        &merged,
+        "1.21.4",
+        &inst,
+        &acc,
+        &cfg,
+        &tmp.join("natives"),
+        "mc.hypixel.net",
+        21,
+    );
+    assert!(cmd.contains(&"--fullscreen".to_string()));
+    assert!(cmd.contains(&"--quickPlayMultiplayer".to_string()));
+    assert!(cmd.contains(&"mc.hypixel.net:25565".to_string()));
+
+    assert!(analyze_crash(&["ok".into()], 0).is_none());
+    let oom = analyze_crash(&["java.lang.OutOfMemoryError: Java heap space".into()], 1).unwrap();
+    assert!(oom["title"].as_str().unwrap().contains("OutOfMemoryError"));
+
+    assert_eq!(parse_server_address("mc.hypixel.net"), ("mc.hypixel.net".into(), 25565));
+    assert_eq!(parse_server_address("play.example.com:25566"), ("play.example.com".into(), 25566));
+    assert_eq!(
+        flatten_motd(&json!({"text": "§aHello ", "extra": [{"text": "§bK4ZOKU!"}]})),
+        "Hello K4ZOKU!"
+    );
+
+    let yt_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015"
+          xmlns:media="http://search.yahoo.com/mrss/"
+          xmlns="http://www.w3.org/2005/Atom">
+      <title>Minecraft</title>
+      <entry>
+        <yt:videoId>short1</yt:videoId>
+        <title>Quick #shorts</title>
+        <link rel="alternate" href="https://www.youtube.com/shorts/short1"/>
+        <published>2026-11-21T15:00:00+00:00</published>
+      </entry>
+      <entry>
+        <yt:videoId>vid42</yt:videoId>
+        <title>Minecraft Live 2026</title>
+        <link rel="alternate" href="https://www.youtube.com/watch?v=vid42"/>
+        <published>2026-11-22T15:00:00+00:00</published>
+        <media:group><media:description>Full showcase</media:description></media:group>
+      </entry>
+    </feed>"#;
+    let vids = parse_youtube_atom_feed(yt_xml, 6);
+    assert_eq!(vids.len(), 1);
+    assert_eq!(vids[0]["video_id"], "vid42");
+
+    let rss_xml = r#"<?xml version="1.0"?><rss><channel><item><title>Update 1.21.4</title><link>https://example.com</link><description><![CDATA[<p>Hello</p><img src="https://img.test/a.png"/>]]></description></item></channel></rss>"#;
+    let articles = parse_rss_feed(rss_xml, "CurseForge", 6);
+    assert_eq!(articles.len(), 1);
+    assert_eq!(articles[0]["image"], "https://img.test/a.png");
+
+    assert!(parse_semver("v2.1.0") > parse_semver("2.0.0"));
+    assert_eq!(DISCORD_INVITE_URL, "https://discord.com/invite/K4ZOKU");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_rust_api_covers_100_percent_of_frontend_calls() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let app_js = fs::read_to_string(manifest_dir.join("../frontend/app.js")).unwrap();
+    let api_rs = fs::read_to_string(manifest_dir.join("src/api.rs")).unwrap();
+
+    let call_re = Regex::new(r"api\(\)\.([a-zA-Z0-9_]+)\(").unwrap();
+    let js_calls: HashSet<String> = call_re
+        .captures_iter(&app_js)
+        .map(|c| c[1].to_string())
+        .collect();
+    assert!(js_calls.len() >= 70, "Expected at least 70 API calls in app.js");
+
+    let missing: Vec<String> = js_calls
+        .into_iter()
+        .filter(|m| !api_rs.contains(&format!("\"{m}\" =>")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "Missing Rust LauncherApi dispatch arms for app.js methods: {missing:?}"
+    );
+
+    // Smoke-test live dispatch of get_initial_state & redeem_secret_code
+    let tmp = temp_test_dir("api");
+    let sink = Arc::new(|_ev: UiEvent| {});
+    let api = LauncherApi::new(Some(tmp.clone()), String::new(), sink);
+    let init = api.dispatch("get_initial_state", &[]).unwrap();
+    assert_eq!(init["app_version"], "2.0.0");
+    assert_eq!(init["settings"]["theme"], "aurora");
+
+    let mona = api.dispatch("redeem_secret_code", &[json!("mona")]).unwrap();
+    assert_eq!(mona["unlocked"], true);
+    assert_eq!(mona["theme"], "cozy");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
