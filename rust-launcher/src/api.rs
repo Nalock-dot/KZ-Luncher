@@ -8,12 +8,13 @@ use crate::companion::{
 use crate::config::{get_system_info, jvm_presets, ConfigManager, SavedServer};
 use crate::cosmetics::CosmeticsLocker;
 use crate::discord_rpc::DiscordRPC;
-use crate::instances::InstanceManager;
+use crate::instances::{fetch_fabric_profile, fetch_quilt_profile, InstanceManager};
 use crate::java_manager::{detect_java_installations, install_temurin_jre};
-use crate::launcher::{prepare_and_spawn_minecraft, ProcessTracker};
+use crate::launcher::{merge_version_profiles, prepare_and_spawn_minecraft, ProcessTracker};
 use crate::modpacks::{export_instance_mrpack, install_modrinth_modpack, install_mrpack_file};
 use crate::modrinth::{
-    check_and_update_mods, install_fps_boost_pack, install_project_to_instance, search_projects,
+    check_and_update_mods, get_project_details, install_fps_boost_pack, install_project_to_instance,
+    install_specific_version, search_projects,
 };
 use crate::mojang::MojangClient;
 use crate::nbt::is_world_locked;
@@ -23,20 +24,22 @@ use crate::news::{
 };
 use crate::optimizer::{apply_performance_profile, performance_profiles_summary};
 use crate::profile::UserProfileManager;
-use crate::security::redact_sensitive_text;
+use crate::security::{redact_sensitive_text, scan_mod_jar};
 use crate::server_ping::ping_servers_batch;
 use crate::shortcuts::create_instance_desktop_shortcut;
-use crate::skins::{fetch_player_skin_data_url, SkinWardrobe};
+use crate::skins::{fetch_player_skin_data_url, validate_minecraft_skin_png, SkinWardrobe};
 use crate::updater::{check_github_update, APP_VERSION, DISCORD_INVITE_URL};
 use base64::Engine;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use zip::ZipArchive;
 
 #[derive(Debug, Clone)]
 pub enum UiEvent {
@@ -962,6 +965,56 @@ impl LauncherApi {
                     &mut visited,
                 )
             }
+            "get_modrinth_project_details" => {
+                let project_id = arg_str(args, 0, "");
+                let mc_version = arg_str(args, 1, "");
+                let loader = arg_str(args, 2, "");
+                let project_type = arg_str(args, 3, "mod");
+                get_project_details(&project_id, &mc_version, &loader, &project_type)
+            }
+            "install_modrinth_version" => {
+                let version_id = arg_str(args, 0, "");
+                let instance_id = arg_str(args, 1, "");
+                let project_type = arg_str(args, 2, "mod");
+                let inst = self
+                    .instances
+                    .get_instance(&instance_id)
+                    .ok_or("Instance introuvable")?;
+                let gdir = self.instances.instance_game_dir(&instance_id);
+                install_specific_version(
+                    &version_id,
+                    &gdir,
+                    &inst.mc_version,
+                    &inst.loader,
+                    &project_type,
+                )
+            }
+            "get_installed_mod_identifiers" => {
+                let instance_id = arg_str(args, 0, "");
+                Ok(Value::Array(
+                    self.collect_installed_identifiers(&instance_id)
+                        .into_iter()
+                        .map(Value::from)
+                        .collect(),
+                ))
+            }
+            "verify_instance_files" => {
+                let instance_id = arg_str(args, 0, "");
+                self.start_verify_instance(instance_id)
+            }
+            "import_dropped_files" => {
+                let paths: Vec<PathBuf> = args
+                    .first()
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(PathBuf::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let inst_id = arg_str(args, 1, "");
+                Ok(self.import_dropped_paths(paths, if inst_id.is_empty() { None } else { Some(inst_id) }))
+            }
             "install_fps_boost" => {
                 let instance_id = arg_str(args, 0, "");
                 self.start_optimize_instance(instance_id, "balanced".to_string(), true)
@@ -1378,5 +1431,256 @@ impl LauncherApi {
         });
 
         Ok(json!({ "started": true }))
+    }
+
+    /// Collect lowercase identifiers (filenames, normalized tokens, fabric.mod.json IDs) installed
+    /// in an instance so Modrinth search cards can display an accurate "Installé ✓" badge.
+    pub fn collect_installed_identifiers(&self, instance_id: &str) -> Vec<String> {
+        let gdir = self.instances.instance_game_dir(instance_id);
+        let mut ids: HashSet<String> = HashSet::new();
+        for sub in ["mods", "resourcepacks", "shaderpacks"] {
+            let dir = gdir.join(sub);
+            let Ok(rd) = fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.ends_with(".disabled") || name.starts_with('.') {
+                    continue;
+                }
+                ids.insert(name.clone());
+                let stem = name
+                    .strip_suffix(".jar")
+                    .or_else(|| name.strip_suffix(".zip"))
+                    .unwrap_or(&name);
+                ids.insert(stem.to_string());
+                if let Some(prefix) = stem.split(['-', '_', '+']).next() {
+                    if prefix.len() >= 3 {
+                        ids.insert(prefix.to_string());
+                    }
+                }
+                if sub == "mods" && name.ends_with(".jar") {
+                    if let Ok(file) = File::open(&p) {
+                        if let Ok(mut zf) = ZipArchive::new(file) {
+                            if let Ok(mut f) = zf.by_name("fabric.mod.json") {
+                                let mut buf = String::new();
+                                if f.read_to_string(&mut buf).is_ok() {
+                                    if let Ok(v) = serde_json::from_str::<Value>(&buf) {
+                                        if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
+                                            let low = id.to_ascii_lowercase();
+                                            ids.insert(low.replace('_', "-"));
+                                            ids.insert(low);
+                                        }
+                                        if let Some(n) = v.get("name").and_then(|s| s.as_str()) {
+                                            ids.insert(n.to_ascii_lowercase());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ids.into_iter().collect()
+    }
+
+    /// Background SHA-1 integrity verification & repair of an instance's Minecraft + loader files.
+    fn start_verify_instance(self: &Arc<Self>, instance_id: String) -> Result<Value, String> {
+        let Some(inst) = self.instances.get_instance(&instance_id) else {
+            return Err("Instance introuvable".to_string());
+        };
+        let api = Arc::clone(self);
+        std::thread::spawn(move || {
+            let res = (|| -> Result<(), String> {
+                let cb = |msg: &str, cur: usize, tot: usize| {
+                    api.emit(
+                        "progress",
+                        json!({"message": msg, "current": cur, "total": tot}),
+                    );
+                };
+                cb("Vérification du manifeste Mojang...", 0, 1);
+                let base = api.mojang.get_version_json(&inst.mc_version)?;
+                let version_data = if inst.loader == "fabric" && !inst.loader_version.is_empty() {
+                    let f = fetch_fabric_profile(&inst.mc_version, &inst.loader_version)?;
+                    merge_version_profiles(&base, &f)
+                } else if inst.loader == "quilt" && !inst.loader_version.is_empty() {
+                    let q = fetch_quilt_profile(&inst.mc_version, &inst.loader_version)?;
+                    merge_version_profiles(&base, &q)
+                } else {
+                    base
+                };
+                api.mojang
+                    .ensure_version_files(&version_data, Some(&inst.mc_version), Some(&cb), 16)?;
+                Ok(())
+            })();
+            match res {
+                Ok(()) => api.emit(
+                    "verify_done",
+                    json!({
+                        "instance_id": inst.id,
+                        "instance_name": inst.name,
+                        "ok": true,
+                    }),
+                ),
+                Err(e) => api.emit("error", json!({ "message": e })),
+            }
+        });
+        Ok(json!({ "started": true }))
+    }
+
+    /// Classify and import files dropped directly onto the KZ-Luncher window (.mrpack, .jar, .zip, .png).
+    pub fn import_dropped_paths(
+        self: &Arc<Self>,
+        paths: Vec<PathBuf>,
+        target_instance_id: Option<String>,
+    ) -> Value {
+        let active_id = target_instance_id.unwrap_or_else(|| {
+            self.config
+                .lock()
+                .unwrap()
+                .settings
+                .active_instance_id
+                .clone()
+        });
+        let gdir = self.instances.instance_game_dir(&active_id);
+        let mut imported: Vec<Value> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
+
+        for path in paths {
+            if !path.is_file() {
+                continue;
+            }
+            let fname = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            match ext.as_str() {
+                "mrpack" => {
+                    let api = Arc::clone(self);
+                    let path_owned = path.clone();
+                    std::thread::spawn(move || {
+                        let cb = |msg: &str, cur: usize, tot: usize| {
+                            api.emit(
+                                "progress",
+                                json!({"message": msg, "current": cur, "total": tot}),
+                            );
+                        };
+                        match install_mrpack_file(&path_owned, &api.instances, "", Some(&cb)) {
+                            Ok(created) => {
+                                if let Some(id) = created.get("id").and_then(|v| v.as_str()) {
+                                    let mut m = Map::new();
+                                    m.insert("active_instance_id".into(), Value::from(id));
+                                    api.config.lock().unwrap().update_settings(&m);
+                                }
+                                api.emit(
+                                    "modpack_installed",
+                                    json!({
+                                        "instance": created,
+                                        "instances": api.instances.list_instances(),
+                                    }),
+                                );
+                            }
+                            Err(e) => api.emit("error", json!({ "message": e })),
+                        }
+                    });
+                    imported.push(json!({"kind": "modpack", "filename": fname}));
+                }
+                "jar" => {
+                    let dest_dir = gdir.join("mods");
+                    let _ = fs::create_dir_all(&dest_dir);
+                    let dest = dest_dir.join(&fname);
+                    match fs::copy(&path, &dest) {
+                        Ok(_) => {
+                            let scan = scan_mod_jar(&dest);
+                            if !scan.safe {
+                                warnings.push(format!(
+                                    "{fname} : {}",
+                                    scan.findings.first().cloned().unwrap_or_default()
+                                ));
+                            }
+                            imported.push(json!({"kind": "mod", "filename": fname}));
+                        }
+                        Err(e) => errors.push(format!("{fname} : {e}")),
+                    }
+                }
+                "zip" => {
+                    // Inspect ZIP to auto-route Shader Pack vs Resource Pack
+                    let mut is_shader = false;
+                    let mut is_datapack = false;
+                    if let Ok(f) = File::open(&path) {
+                        if let Ok(mut zf) = ZipArchive::new(f) {
+                            for i in 0..zf.len().min(60) {
+                                if let Ok(entry) = zf.by_index(i) {
+                                    let n = entry.name().to_ascii_lowercase();
+                                    if n.contains("shaders/") || n.ends_with(".fsh") || n.ends_with(".vsh") {
+                                        is_shader = true;
+                                        break;
+                                    }
+                                    if n.starts_with("data/") {
+                                        is_datapack = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let (folder, kind) = if is_shader {
+                        ("shaderpacks", "shader")
+                    } else if is_datapack {
+                        ("datapacks", "datapack")
+                    } else {
+                        ("resourcepacks", "resourcepack")
+                    };
+                    let dest_dir = gdir.join(folder);
+                    let _ = fs::create_dir_all(&dest_dir);
+                    match fs::copy(&path, dest_dir.join(&fname)) {
+                        Ok(_) => imported.push(json!({"kind": kind, "filename": fname})),
+                        Err(e) => errors.push(format!("{fname} : {e}")),
+                    }
+                }
+                "png" => {
+                    if let Ok(raw) = fs::read(&path) {
+                        if validate_minecraft_skin_png(&raw).is_ok() {
+                            let stem = path
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("Skin");
+                            match self
+                                .skins
+                                .lock()
+                                .unwrap()
+                                .add_skin_from_bytes(&raw, stem, "classic", "")
+                            {
+                                Ok(_) => imported.push(json!({"kind": "skin", "filename": fname})),
+                                Err(e) => errors.push(format!("{fname} : {e}")),
+                            }
+                        } else {
+                            errors.push(format!("{fname} : PNG non-skin (doit être 64×64 ou 64×32)"));
+                        }
+                    }
+                }
+                _ => {
+                    errors.push(format!("{fname} : format non pris en charge"));
+                }
+            }
+        }
+
+        let payload = json!({
+            "instance_id": active_id,
+            "imported": imported,
+            "warnings": warnings,
+            "errors": errors,
+            "instances": self.instances.list_instances(),
+            "skins": self.skins.lock().unwrap().list_skins(),
+        });
+        self.emit("files_dropped", payload.clone());
+        payload
     }
 }

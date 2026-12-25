@@ -13,7 +13,7 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
 use wry::http::{header::CONTENT_TYPE, Response, StatusCode};
-use wry::WebViewBuilder;
+use wry::{DragDropEvent, WebViewBuilder};
 
 #[derive(Embed)]
 #[folder = "../frontend/"]
@@ -133,6 +133,31 @@ fn set_windows_app_id() {
 }
 
 #[cfg(windows)]
+fn apply_windows11_dwm(window: &tao::window::Window) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    let hwnd = window.hwnd() as _;
+    unsafe {
+        // DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (native dark titlebar on Windows 10/11)
+        let dark: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            20,
+            &dark as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+        // DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2 (Windows 11 rounded corners)
+        let round: i32 = 2;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            33,
+            &round as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+#[cfg(windows)]
 fn apply_embedded_window_icon(window: &tao::window::Window) {
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -206,9 +231,13 @@ fn main() {
         .expect("Impossible de créer la fenêtre KZ-Luncher");
 
     #[cfg(windows)]
-    apply_embedded_window_icon(&window);
+    {
+        apply_embedded_window_icon(&window);
+        apply_windows11_dwm(&window);
+    }
 
     let api_ipc = Arc::clone(&api);
+    let api_drop = Arc::clone(&api);
     let proxy_ipc = proxy.clone();
 
     let start_url = if cfg!(windows) {
@@ -264,6 +293,28 @@ fn main() {
                 );
                 let _ = proxy_worker.send_event(UiEvent::EvalJs(js));
             });
+        })
+        .with_drag_drop_handler(move |ev| {
+            match ev {
+                DragDropEvent::Enter { paths, .. } => {
+                    api_drop.emit(
+                        "drag_hover",
+                        serde_json::json!({ "active": true, "count": paths.len() }),
+                    );
+                }
+                DragDropEvent::Leave => {
+                    api_drop.emit("drag_hover", serde_json::json!({ "active": false, "count": 0 }));
+                }
+                DragDropEvent::Drop { paths, .. } => {
+                    api_drop.emit("drag_hover", serde_json::json!({ "active": false, "count": 0 }));
+                    let api_worker = Arc::clone(&api_drop);
+                    std::thread::spawn(move || {
+                        api_worker.import_dropped_paths(paths, None);
+                    });
+                }
+                _ => {}
+            }
+            true
         })
         .with_url(start_url)
         .build(&window)

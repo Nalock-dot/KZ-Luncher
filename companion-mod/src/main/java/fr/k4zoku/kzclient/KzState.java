@@ -95,6 +95,11 @@ public final class KzState {
     public boolean hudArmor = true;
     public boolean modToggleSprint = true;
     public boolean modPotionHud = true;
+    public boolean modZoom = true;
+    public boolean modFullbright = false;
+    public boolean hudPing = true;
+    public boolean hudBiome = false;
+    public boolean zoomHeld = false;
     public String activeProfile = "Default";
 
     public final Map<String, String> equipped = new LinkedHashMap<>();
@@ -213,6 +218,10 @@ public final class KzState {
                 if (hud.has("armor")) hudArmor = hud.get("armor").getAsBoolean();
                 if (hud.has("toggle_sprint")) modToggleSprint = hud.get("toggle_sprint").getAsBoolean();
                 if (hud.has("potion_hud")) modPotionHud = hud.get("potion_hud").getAsBoolean();
+                if (hud.has("zoom")) modZoom = hud.get("zoom").getAsBoolean();
+                if (hud.has("fullbright")) modFullbright = hud.get("fullbright").getAsBoolean();
+                if (hud.has("ping")) hudPing = hud.get("ping").getAsBoolean();
+                if (hud.has("biome")) hudBiome = hud.get("biome").getAsBoolean();
                 if (hud.has("profile")) activeProfile = hud.get("profile").getAsString();
             }
 
@@ -284,6 +293,10 @@ public final class KzState {
             hud.addProperty("armor", hudArmor);
             hud.addProperty("toggle_sprint", modToggleSprint);
             hud.addProperty("potion_hud", modPotionHud);
+            hud.addProperty("zoom", modZoom);
+            hud.addProperty("fullbright", modFullbright);
+            hud.addProperty("ping", hudPing);
+            hud.addProperty("biome", hudBiome);
             hud.addProperty("profile", activeProfile);
             root.add("hud", hud);
 

@@ -534,6 +534,10 @@
                 <span class="turbo-btn-text">KZ Turbo</span>
                 <span class="turbo-btn-dot" aria-hidden="true"></span>
               </button>
+              <button class="ghost-btn" id="btn-detail-verify" title="Vérifier et réparer l'intégrité des fichiers Minecraft (SHA-1)">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                <span>Réparer</span>
+              </button>
             </div>
           </div>
 
@@ -1080,7 +1084,11 @@
             <strong id="crash-title">Crash détecté</strong>
             <p id="crash-suggestion"></p>
           </div>
-          <button class="ghost-btn" id="btn-dismiss-crash">Fermer</button>
+          <div class="crash-actions">
+            <button class="primary-btn hidden" id="btn-crash-action">Corriger</button>
+            <button class="ghost-btn" id="btn-crash-copy-discord" title="Copier un rapport propre (sans tokens) prêt à coller sur Discord">Copier rapport Discord</button>
+            <button class="ghost-btn" id="btn-dismiss-crash">Fermer</button>
+          </div>
         </div>
 
         <div class="console-box" id="console-output">
@@ -1708,6 +1716,38 @@
     <div class="cmd-palette">
       <input type="text" id="cmd-input" class="cmd-input" placeholder="Taper une commande, une instance ou un thème..." autocomplete="off" />
       <div class="cmd-list" id="cmd-list"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: MODRINTH PROJECT DETAILS & VERSION PICKER -->
+  <div class="modal-backdrop hidden" id="modal-modrinth-detail">
+    <div class="modal-card modal-wide modrinth-detail-card">
+      <div class="modal-header">
+        <div class="mr-det-head">
+          <img id="mr-det-icon" class="mod-icon" src="" alt="" />
+          <div>
+            <h3 id="mr-det-title">Projet Modrinth</h3>
+            <div class="muted" id="mr-det-meta"></div>
+          </div>
+        </div>
+        <button class="win-btn" data-close-modal="modal-modrinth-detail">&#x2715;</button>
+      </div>
+      <div class="mr-det-body">
+        <p id="mr-det-summary" class="mr-det-summary"></p>
+        <div class="mr-det-links" id="mr-det-links"></div>
+        <div class="mr-det-gallery hidden" id="mr-det-gallery"></div>
+        <div class="mr-det-section-title">Versions compatibles</div>
+        <div class="mr-det-versions" id="mr-det-versions"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NATIVE DRAG & DROP OVERLAY -->
+  <div class="drop-overlay hidden" id="drop-overlay">
+    <div class="drop-overlay-box">
+      <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <div class="drop-overlay-title">Dépose tes fichiers dans KZ-Luncher</div>
+      <div class="drop-overlay-sub" id="drop-overlay-sub">Mods (.jar) · Shaders / Packs (.zip) · Modpacks (.mrpack) · Skins 64×64 (.png)</div>
     </div>
   </div>
 

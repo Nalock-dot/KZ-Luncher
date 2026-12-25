@@ -9,7 +9,9 @@
     "GuiMixin",
     "MinecraftMixin",
     "MouseHandlerMixin",
-    "PlayerRendererMixin"
+    "PlayerRendererMixin",
+    "GameRendererMixin",
+    "LightTextureMixin"
   ],
   "injectors": {
     "defaultRequire": 1

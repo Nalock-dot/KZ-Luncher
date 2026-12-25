@@ -427,3 +427,216 @@ pub fn check_and_update_mods(
         "unmatched": unmatched,
     }))
 }
+
+/// Fetch rich project details (description, gallery, links, license) + compatible versions list.
+pub fn get_project_details(
+    project_id_or_slug: &str,
+    mc_version: &str,
+    loader: &str,
+    project_type: &str,
+) -> Result<Value, String> {
+    let agent = http_agent(15);
+    let proj_url = format!("{MODRINTH_API}/project/{project_id_or_slug}");
+    let proj: Value = agent
+        .get(&proj_url)
+        .call()
+        .map_err(|e| format!("Impossible de charger le projet Modrinth : {e}"))?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+
+    let ver_url = format!("{MODRINTH_API}/project/{project_id_or_slug}/version");
+    let mut req = agent.get(&ver_url);
+    let gv_json = if !mc_version.is_empty() && project_type != "modpack" {
+        Some(serde_json::to_string(&[mc_version]).unwrap())
+    } else {
+        None
+    };
+    let ld_json = if project_type == "mod" && !loader.is_empty() && loader != "vanilla" {
+        let mut loaders = vec![loader];
+        if loader == "quilt" {
+            loaders.push("fabric");
+        }
+        Some(serde_json::to_string(&loaders).unwrap())
+    } else {
+        None
+    };
+    if let Some(gv) = &gv_json {
+        req = req.query("game_versions", gv);
+    }
+    if let Some(ld) = &ld_json {
+        req = req.query("loaders", ld);
+    }
+
+    let raw_versions: Vec<Value> = req
+        .call()
+        .ok()
+        .and_then(|r| r.into_json::<Vec<Value>>().ok())
+        .unwrap_or_default();
+
+    let versions: Vec<Value> = raw_versions
+        .into_iter()
+        .take(25)
+        .map(|v| {
+            let files = v.get("files").and_then(|f| f.as_array());
+            let primary = files.and_then(|arr| {
+                arr.iter()
+                    .find(|f| f.get("primary").and_then(|b| b.as_bool()).unwrap_or(false))
+                    .or_else(|| arr.first())
+            });
+            let date_pub: String = v
+                .get("date_published")
+                .and_then(|s| s.as_str())
+                .unwrap_or("")
+                .chars()
+                .take(10)
+                .collect();
+            json!({
+                "id": v.get("id").and_then(|s| s.as_str()).unwrap_or(""),
+                "name": v.get("name").and_then(|s| s.as_str()).unwrap_or(""),
+                "version_number": v.get("version_number").and_then(|s| s.as_str()).unwrap_or(""),
+                "version_type": v.get("version_type").and_then(|s| s.as_str()).unwrap_or("release"),
+                "date_published": date_pub,
+                "downloads": v.get("downloads").and_then(|n| n.as_u64()).unwrap_or(0),
+                "loaders": v.get("loaders").cloned().unwrap_or(json!([])),
+                "game_versions": v.get("game_versions").cloned().unwrap_or(json!([])),
+                "filename": primary.and_then(|f| f.get("filename")).and_then(|s| s.as_str()).unwrap_or(""),
+                "size_kb": primary.and_then(|f| f.get("size")).and_then(|n| n.as_u64()).map(|b| (b / 1024).max(1)).unwrap_or(0),
+            })
+        })
+        .collect();
+
+    let gallery: Vec<Value> = proj
+        .get("gallery")
+        .and_then(|g| g.as_array())
+        .map(|arr| {
+            arr.iter()
+                .take(6)
+                .map(|g| {
+                    json!({
+                        "url": g.get("url").and_then(|s| s.as_str()).unwrap_or(""),
+                        "title": g.get("title").and_then(|s| s.as_str()).unwrap_or(""),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let slug = proj.get("slug").and_then(|s| s.as_str()).unwrap_or("");
+    let ptype = proj
+        .get("project_type")
+        .and_then(|s| s.as_str())
+        .unwrap_or(project_type);
+
+    Ok(json!({
+        "id": proj.get("id").and_then(|s| s.as_str()).unwrap_or(project_id_or_slug),
+        "slug": slug,
+        "title": proj.get("title").and_then(|s| s.as_str()).unwrap_or(""),
+        "description": proj.get("description").and_then(|s| s.as_str()).unwrap_or(""),
+        "body": proj.get("body").and_then(|s| s.as_str()).unwrap_or(""),
+        "downloads": proj.get("downloads").and_then(|n| n.as_u64()).unwrap_or(0),
+        "followers": proj.get("followers").and_then(|n| n.as_u64()).unwrap_or(0),
+        "icon_url": proj.get("icon_url").and_then(|s| s.as_str()).unwrap_or(""),
+        "categories": proj.get("categories").cloned().unwrap_or(json!([])),
+        "loaders": proj.get("loaders").cloned().unwrap_or(json!([])),
+        "license": proj.pointer("/license/id").and_then(|s| s.as_str()).unwrap_or(""),
+        "source_url": proj.get("source_url").and_then(|s| s.as_str()).unwrap_or(""),
+        "wiki_url": proj.get("wiki_url").and_then(|s| s.as_str()).unwrap_or(""),
+        "project_url": format!("https://modrinth.com/{ptype}/{slug}"),
+        "project_type": ptype,
+        "gallery": gallery,
+        "versions": versions,
+    }))
+}
+
+/// Install a specific Modrinth version by its exact version_id (+ required dependencies).
+pub fn install_specific_version(
+    version_id: &str,
+    instance_dir: &Path,
+    mc_version: &str,
+    loader: &str,
+    project_type: &str,
+) -> Result<Value, String> {
+    let url = format!("{MODRINTH_API}/version/{version_id}");
+    let chosen: Value = http_agent(15)
+        .get(&url)
+        .call()
+        .map_err(|e| format!("Version Modrinth introuvable : {e}"))?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+
+    let files = chosen
+        .get("files")
+        .and_then(|v| v.as_array())
+        .ok_or("Aucun fichier trouvé pour cette version")?;
+    let primary = files
+        .iter()
+        .find(|f| f.get("primary").and_then(|v| v.as_bool()).unwrap_or(false))
+        .or_else(|| files.first())
+        .ok_or("Aucun fichier trouvé pour cette version")?;
+
+    let filename = primary
+        .get("filename")
+        .and_then(|v| v.as_str())
+        .ok_or("Nom de fichier manquant")?;
+    let file_url = primary
+        .get("url")
+        .and_then(|v| v.as_str())
+        .ok_or("URL manquante")?;
+    let sha1 = primary.pointer("/hashes/sha1").and_then(|v| v.as_str());
+
+    let folder_name = match project_type {
+        "resourcepack" => "resourcepacks",
+        "shader" => "shaderpacks",
+        _ => "mods",
+    };
+    let target_path = instance_dir.join(folder_name).join(filename);
+    download_file(file_url, &target_path, sha1, 30)?;
+
+    let security_scan = if project_type == "mod" {
+        serde_json::to_value(scan_mod_jar(&target_path))
+            .unwrap_or_else(|_| json!({"safe": true, "findings": []}))
+    } else {
+        json!({"safe": true, "findings": []})
+    };
+
+    let mut installed_deps = Vec::new();
+    let mut visited = HashSet::new();
+    if let Some(pid) = chosen.get("project_id").and_then(|s| s.as_str()) {
+        visited.insert(pid.to_string());
+    }
+    if project_type == "mod" {
+        if let Some(deps) = chosen.get("dependencies").and_then(|v| v.as_array()) {
+            for dep in deps {
+                if dep.get("dependency_type").and_then(|v| v.as_str()) != Some("required") {
+                    continue;
+                }
+                let Some(dep_pid) = dep.get("project_id").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                if let Ok(dep_res) = install_project_to_instance(
+                    dep_pid,
+                    instance_dir,
+                    mc_version,
+                    loader,
+                    "mod",
+                    true,
+                    &mut visited,
+                ) {
+                    if let Some(fname) = dep_res.get("filename").and_then(|v| v.as_str()) {
+                        if !fname.is_empty() {
+                            installed_deps.push(fname.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(json!({
+        "filename": filename,
+        "version_number": chosen.get("version_number").and_then(|v| v.as_str()).unwrap_or(""),
+        "path": target_path.to_string_lossy(),
+        "dependencies": installed_deps,
+        "security_scan": security_scan,
+    }))
+}

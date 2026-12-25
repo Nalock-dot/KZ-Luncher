@@ -4490,3 +4490,151 @@ body.in-game-paused *::after {
 }
 
 .hidden { display: none !important; }
+
+
+/* ==================== V2.1 PRO POLISH: NATIVE FRAME, DRAG & DROP, MODRINTH DETAIL, CRASH ACTIONS ==================== */
+body.native-frame .titlebar-controls .win-btn {
+  display: none !important;
+}
+
+.crash-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.mod-card-clickable {
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+.mod-card-clickable:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  transform: translateY(-2px);
+}
+.mod-installed-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.mod-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.modrinth-detail-card {
+  max-width: 720px;
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+}
+.mr-det-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mr-det-body {
+  overflow-y: auto;
+  padding-right: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mr-det-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-soft, #d1d5db);
+}
+.mr-det-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mr-det-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px;
+}
+.mr-det-gallery img {
+  width: 100%;
+  height: 102px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.mr-det-section-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.mr-det-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mr-ver-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+}
+.mr-ver-tag {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+}
+.mr-ver-tag.beta { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+.mr-ver-tag.alpha { background: rgba(239, 68, 68, 0.16); color: #f87171; }
+
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(8, 10, 14, 0.78);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.drop-overlay.hidden {
+  display: none !important;
+}
+.drop-overlay-box {
+  padding: 36px 48px;
+  border-radius: 18px;
+  border: 2px dashed var(--accent);
+  background: color-mix(in srgb, var(--surface, #14171f) 90%, var(--accent) 10%);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  text-align: center;
+  color: var(--text, #f4f4f5);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.drop-overlay-box svg { color: var(--accent); }
+.drop-overlay-title { font-size: 18px; font-weight: 800; }
+.drop-overlay-sub { font-size: 12.5px; color: var(--muted); }

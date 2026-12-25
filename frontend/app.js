@@ -1472,6 +1472,7 @@ function renderSettings() {
   document.getElementById("set-auto-jvm").checked = s.auto_jvm_tuning !== false;
   document.getElementById("set-high-priority").checked = Boolean(s.high_priority);
   document.getElementById("set-native-frame").checked = Boolean(s.native_window_frame);
+  document.body.classList.toggle("native-frame", Boolean(s.native_window_frame));
   document.getElementById("set-lang").value = s.language || "fr";
   document.getElementById("set-discord-rpc").checked = s.discord_rpc !== false;
   document.getElementById("set-discord-app-id").value = s.discord_app_id || "";
@@ -2108,45 +2109,164 @@ async function runModrinthSearch() {
   const container = document.getElementById("modrinth-results");
   container.innerHTML = `<div class="muted">Recherche sur Modrinth...</div>`;
   try {
-    const results = await api().search_modrinth(
-      query,
-      state.modrinthType,
-      mcVersion,
-      loader,
-      category,
-      sortBy
-    );
+    const [results, installedIds] = await Promise.all([
+      api().search_modrinth(
+        query,
+        state.modrinthType,
+        mcVersion,
+        loader,
+        category,
+        sortBy
+      ),
+      inst && state.modrinthType !== "modpack"
+        ? api().get_installed_mod_identifiers(inst.id).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    const installedSet = new Set((installedIds || []).map((x) => String(x).toLowerCase()));
+    const isInstalled = (p) => {
+      if (state.modrinthType === "modpack") return false;
+      const slug = (p.slug || "").toLowerCase();
+      const title = (p.title || "").toLowerCase();
+      const cleanSlug = slug.replace(/[^a-z0-9]/g, "");
+      if (installedSet.has(slug) || installedSet.has(title) || installedSet.has(slug.replace(/-/g, "_"))) return true;
+      for (const id of installedSet) {
+        if (cleanSlug.length >= 4 && id.replace(/[^a-z0-9]/g, "").includes(cleanSlug)) return true;
+      }
+      return false;
+    };
     if (!results.length) {
       container.innerHTML = `<div class="muted">Aucun résultat compatible trouvé pour ${inst?.mc_version || "cette version"}.</div>`;
       return;
     }
     container.innerHTML = results
-      .map(
-        (p) => `
-        <div class="mod-card">
+      .map((p) => {
+        const installed = isInstalled(p);
+        return `
+        <div class="mod-card mod-card-clickable" onclick="openModrinthDetail('${jsArg(p.project_id)}')">
           <div class="mod-header">
             <img class="mod-icon" src="${escapeHtml(p.icon_url || "")}" onerror="this.style.visibility='hidden'" alt="" />
-            <div>
-              <div style="font-weight:700;font-size:13.5px;">${escapeHtml(p.title)}</div>
+            <div style="min-width:0;flex:1;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span style="font-weight:700;font-size:13.5px;">${escapeHtml(p.title)}</span>
+                ${installed ? `<span class="mod-installed-badge">Installé ✓</span>` : ""}
+              </div>
               <div class="muted">par ${escapeHtml(p.author)}</div>
             </div>
           </div>
           <div class="mod-desc">${escapeHtml(p.description)}</div>
           <div class="mod-footer">
             <span class="muted">${Number(p.downloads).toLocaleString()} DL</span>
-            ${
-              state.modrinthType === "modpack"
-                ? `<button class="primary-btn" onclick="installModpack('${jsArg(p.project_id)}', '${jsArg(p.title)}', this)">Installer Pack</button>`
-                : `<button class="primary-btn" onclick="installModrinth('${jsArg(p.project_id)}', this)">Installer</button>`
-            }
+            <div class="mod-footer-actions" onclick="event.stopPropagation()">
+              <button class="ghost-btn" style="padding:5px 9px;font-size:11.5px;" onclick="openModrinthDetail('${jsArg(p.project_id)}')">Versions</button>
+              ${
+                state.modrinthType === "modpack"
+                  ? `<button class="primary-btn" onclick="installModpack('${jsArg(p.project_id)}', '${jsArg(p.title)}', this)">Installer Pack</button>`
+                  : `<button class="primary-btn" ${installed ? "disabled" : ""} onclick="installModrinth('${jsArg(p.project_id)}', this)">${installed ? "Installé ✓" : "Installer"}</button>`
+              }
+            </div>
           </div>
-        </div>`
-      )
+        </div>`;
+      })
       .join("");
   } catch (err) {
     container.innerHTML = `<div class="muted">Erreur Modrinth : ${escapeHtml(err)}</div>`;
   }
 }
+
+window.openModrinthDetail = async (projectId) => {
+  const modal = document.getElementById("modal-modrinth-detail");
+  const titleEl = document.getElementById("mr-det-title");
+  const metaEl = document.getElementById("mr-det-meta");
+  const iconEl = document.getElementById("mr-det-icon");
+  const sumEl = document.getElementById("mr-det-summary");
+  const linksEl = document.getElementById("mr-det-links");
+  const galEl = document.getElementById("mr-det-gallery");
+  const verEl = document.getElementById("mr-det-versions");
+
+  titleEl.textContent = "Chargement...";
+  metaEl.textContent = "";
+  sumEl.textContent = "";
+  linksEl.innerHTML = "";
+  galEl.classList.add("hidden");
+  galEl.innerHTML = "";
+  verEl.innerHTML = `<div class="muted">Récupération des versions compatibles...</div>`;
+  modal.classList.remove("hidden");
+
+  try {
+    const inst = getActiveInstance();
+    const verChoice = document.getElementById("modrinth-version")?.value || "__instance__";
+    const loaderChoice = document.getElementById("modrinth-loader")?.value || "__instance__";
+    const mcVer = verChoice === "__instance__" ? (inst ? inst.mc_version : "") : verChoice;
+    const loader = loaderChoice === "__instance__" ? (inst ? inst.loader : "") : loaderChoice;
+
+    const d = await api().get_modrinth_project_details(projectId, mcVer, loader, state.modrinthType);
+    titleEl.textContent = d.title || projectId;
+    metaEl.textContent = `${Number(d.downloads || 0).toLocaleString()} téléchargements · ${Number(d.followers || 0).toLocaleString()} abonnés${d.license ? ` · ${d.license}` : ""}`;
+    iconEl.src = d.icon_url || "";
+    iconEl.style.visibility = d.icon_url ? "visible" : "hidden";
+    sumEl.textContent = d.description || "";
+
+    const links = [];
+    if (d.project_url) links.push(`<button class="ghost-btn" onclick="api().open_external_url('${jsArg(d.project_url)}')">Page Modrinth ↗</button>`);
+    if (d.source_url) links.push(`<button class="ghost-btn" onclick="api().open_external_url('${jsArg(d.source_url)}')">Code source ↗</button>`);
+    if (d.wiki_url) links.push(`<button class="ghost-btn" onclick="api().open_external_url('${jsArg(d.wiki_url)}')">Wiki ↗</button>`);
+    linksEl.innerHTML = links.join("");
+
+    if (d.gallery && d.gallery.length) {
+      galEl.innerHTML = d.gallery
+        .map((g) => `<img src="${escapeHtml(g.url)}" title="${escapeHtml(g.title || "")}" onclick="api().open_external_url('${jsArg(g.url)}')" />`)
+        .join("");
+      galEl.classList.remove("hidden");
+    }
+
+    if (!d.versions || !d.versions.length) {
+      verEl.innerHTML = `<div class="muted">Aucune version compatible trouvée pour MC ${escapeHtml(mcVer || "?")} (${escapeHtml(loader || "tout")}).</div>`;
+    } else {
+      verEl.innerHTML = d.versions
+        .map((v) => {
+          const vtype = (v.version_type || "release").toLowerCase();
+          const btnHtml =
+            state.modrinthType === "modpack"
+              ? `<button class="primary-btn" onclick="installModpack('${jsArg(d.id)}', '${jsArg(d.title)}', this)">Installer Pack</button>`
+              : `<button class="primary-btn" onclick="installModrinthVersion('${jsArg(v.id)}', this)">Installer</button>`;
+          return `
+            <div class="mr-ver-row">
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <strong style="font-size:13px;">${escapeHtml(v.version_number || v.name)}</strong>
+                  <span class="mr-ver-tag ${escapeHtml(vtype)}">${escapeHtml(vtype)}</span>
+                  <span class="muted" style="font-size:11px;">${escapeHtml(v.date_published || "")} · ${v.size_kb || 0} KB</span>
+                </div>
+                <div class="muted" style="font-size:11px;">${escapeHtml(v.filename || "")}</div>
+              </div>
+              ${btnHtml}
+            </div>`;
+        })
+        .join("");
+    }
+  } catch (err) {
+    verEl.innerHTML = `<div class="muted">Erreur : ${escapeHtml(err)}</div>`;
+  }
+};
+
+window.installModrinthVersion = async (versionId, btn) => {
+  const inst = getActiveInstance();
+  if (!inst) return;
+  btn.disabled = true;
+  btn.textContent = "...";
+  try {
+    const res = await api().install_modrinth_version(versionId, inst.id, state.modrinthType);
+    btn.textContent = "Installé ✓";
+    state.instances = await api().list_instances();
+    renderAll();
+    const depNote = res.dependencies?.length ? ` (+${res.dependencies.length} dép.)` : "";
+    showToast(`Installé : ${res.filename}${depNote}`, "success");
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = "Installer";
+    showToast(`Erreur : ${err}`, "error");
+  }
+};
 
 window.installModrinth = async (projectId, btn) => {
   const inst = getActiveInstance();
@@ -2354,13 +2474,53 @@ window.onBackendEvent = (eventName, payload) => {
     }
     renderAll();
     if (payload.diagnosis) {
+      state.lastCrashDiagnosis = payload.diagnosis;
       document.getElementById("crash-title").textContent = payload.diagnosis.title;
       document.getElementById("crash-suggestion").textContent = payload.diagnosis.suggestion;
+      const actBtn = document.getElementById("btn-crash-action");
+      if (payload.diagnosis.action_id && payload.diagnosis.action_label) {
+        actBtn.textContent = payload.diagnosis.action_label;
+        actBtn.dataset.actionId = payload.diagnosis.action_id;
+        actBtn.classList.remove("hidden");
+      } else {
+        actBtn.classList.add("hidden");
+      }
       document.getElementById("crash-banner").classList.remove("hidden");
       document.getElementById("nav-crash-dot").classList.remove("hidden");
       showToast(`Crash détecté : ${payload.diagnosis.title}`, "error");
     } else {
       showToast("Session Minecraft terminée");
+    }
+  } else if (eventName === "verify_done") {
+    document.getElementById("launch-progress-wrap").classList.add("hidden");
+    updateGlobalStatus("idle", state.settings.language === "en" ? "Ready" : "Prêt");
+    showToast(`Intégrité vérifiée et réparée : ${payload.instance_name || "Instance"} ✓`, "success");
+  } else if (eventName === "drag_hover") {
+    const ov = document.getElementById("drop-overlay");
+    if (ov) {
+      ov.classList.toggle("hidden", !payload.active);
+      const sub = document.getElementById("drop-overlay-sub");
+      if (sub && payload.count > 0) {
+        sub.textContent = `${payload.count} fichier(s) prêt(s) — Mods (.jar), Shaders/Packs (.zip), Modpacks (.mrpack) ou Skins (.png)`;
+      }
+    }
+  } else if (eventName === "files_dropped") {
+    if (payload.instances) state.instances = payload.instances;
+    if (payload.skins) state.skins = payload.skins;
+    renderAll();
+    if (state.managedInstanceId) {
+      refreshInstanceDetail(state.managedInstanceId);
+    }
+    const okCount = (payload.imported || []).length;
+    if (okCount > 0) {
+      const names = payload.imported.map((i) => i.filename).slice(0, 3).join(", ");
+      showToast(`Importé (${okCount}) : ${names}`, "success");
+    }
+    if (payload.warnings?.length) {
+      showToast(`Alerte sécurité : ${payload.warnings[0]}`, "error");
+    }
+    if (payload.errors?.length) {
+      showToast(payload.errors[0], "error");
     }
   } else if (eventName === "launch_error" || eventName === "error") {
     state.isLaunching = false;
@@ -2787,6 +2947,61 @@ function setupEvents() {
     btn.classList.add("is-clicking");
     setTimeout(() => btn.classList.remove("is-clicking"), 550);
     if (state.managedInstanceId) window.openTurboModal(state.managedInstanceId);
+  };
+  document.getElementById("btn-detail-verify").onclick = async () => {
+    if (!state.managedInstanceId) return;
+    document.getElementById("launch-progress-wrap").classList.remove("hidden");
+    updateGlobalStatus("busy", "Vérification SHA-1...");
+    await api().verify_instance_files(state.managedInstanceId);
+  };
+  document.getElementById("btn-crash-action").onclick = async () => {
+    const actionId = document.getElementById("btn-crash-action").dataset.actionId || "";
+    const inst = getActiveInstance();
+    if (actionId === "bump_ram") {
+      const maxAlloc = state.systemInfo?.max_alloc_mb || 8192;
+      const targetRam = Math.min(maxAlloc, 6144);
+      state.settings = await api().update_settings({ ram_mb: targetRam });
+      renderSettings();
+      showToast(`RAM augmentée à ${targetRam} MB ! Relance le jeu.`, "success");
+    } else if (actionId === "install_java21") {
+      document.getElementById("launch-progress-wrap").classList.remove("hidden");
+      updateGlobalStatus("busy", "Installation Java 21...");
+      await api().install_java(21);
+    } else if (actionId === "install_fabric_api" && inst) {
+      try {
+        const res = await api().install_modrinth_project("fabric-api", inst.id, "mod");
+        state.instances = await api().list_instances();
+        renderAll();
+        showToast(`Fabric API installé (${res.filename}) !`, "success");
+      } catch (err) {
+        showToast(`Erreur Fabric API : ${err}`, "error");
+      }
+    } else if (actionId === "apply_stream_profile" && inst) {
+      document.getElementById("launch-progress-wrap").classList.remove("hidden");
+      await api().optimize_instance(inst.id, "stream", false);
+    } else if (actionId === "open_mods" && inst) {
+      openInstanceDetail(inst.id);
+    } else if (actionId === "verify_files" && inst) {
+      document.getElementById("launch-progress-wrap").classList.remove("hidden");
+      updateGlobalStatus("busy", "Vérification SHA-1...");
+      await api().verify_instance_files(inst.id);
+    }
+  };
+  document.getElementById("btn-crash-copy-discord").onclick = () => {
+    const inst = getActiveInstance();
+    const diag = state.lastCrashDiagnosis || {};
+    const tail = state.allLogs.slice(-30).join("\n");
+    const report = [
+      `**Rapport de Crash KZ-Luncher v2.0**`,
+      `- Instance : ${inst?.name || "?"} (MC ${inst?.mc_version || "?"} / ${inst?.loader || "?"})`,
+      `- Diagnostic : ${diag.title || "Inconnu"} (code ${diag.exit_code ?? "?"})`,
+      `- RAM allouée : ${state.settings.ram_mb || 4096} MB`,
+      "```log",
+      tail || "(aucun log)",
+      "```",
+    ].join("\n");
+    navigator.clipboard?.writeText(report);
+    showToast("Rapport de crash copié (prêt à coller sur Discord) !", "success");
   };
 
   document.querySelectorAll("#detail-main-tabs .cf-ptab").forEach((btn) => {

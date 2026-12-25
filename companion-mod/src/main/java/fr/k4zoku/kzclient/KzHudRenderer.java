@@ -48,6 +48,15 @@ public final class KzHudRenderer {
         if (st.hudCps) {
             segments.add(st.getLeftCps() + " | " + st.getRightCps() + " CPS");
         }
+        if (st.hudPing) {
+            int ping = getPlayerPing(mc);
+            if (ping >= 0) {
+                segments.add(ping + " ms");
+            }
+        }
+        if (st.modFullbright) {
+            segments.add("FB");
+        }
 
         if (!segments.isEmpty()) {
             String line = String.join("  ·  ", segments);
@@ -66,6 +75,18 @@ public final class KzHudRenderer {
             int px = st.hudRightSide ? (sw - pillW - 8) : 8;
             drawTacticalPill(g, font, px, y, pillW, 17, coords, false, st);
             y += 21;
+        }
+
+        // 2b. Biome Pill
+        if (st.hudBiome && mc.level != null) {
+            String biome = getPlayerBiome(mc);
+            if (!biome.isEmpty()) {
+                String txt = "BIOME  " + biome;
+                int pillW = font.width(txt) + 16;
+                int px = st.hudRightSide ? (sw - pillW - 8) : 8;
+                drawTacticalPill(g, font, px, y, pillW, 16, txt, false, st);
+                y += 19;
+            }
         }
 
         // 3. Keystrokes Widget (Auto-adapts to AZERTY ZQSD or QWERTY WASD!)
@@ -249,6 +270,34 @@ public final class KzHudRenderer {
         if (raw == null || raw.isBlank()) return fallback;
         String trimmed = raw.trim().toUpperCase();
         return trimmed.length() > 2 ? trimmed.substring(0, 1) : trimmed;
+    }
+
+    private static int getPlayerPing(Minecraft mc) {
+        if (mc.getConnection() == null || mc.player == null) {
+            return -1;
+        }
+        var info = mc.getConnection().getPlayerInfo(mc.player.getUUID());
+        return info != null ? info.getLatency() : -1;
+    }
+
+    private static String getPlayerBiome(Minecraft mc) {
+        if (mc.level == null || mc.player == null) {
+            return "";
+        }
+        return mc.level.getBiome(mc.player.blockPosition())
+            .unwrapKey()
+            .map(key -> {
+                String path = key.location().getPath().replace('_', ' ');
+                StringBuilder sb = new StringBuilder();
+                for (String part : path.split(" ")) {
+                    if (!part.isEmpty()) {
+                        if (!sb.isEmpty()) sb.append(' ');
+                        sb.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
+                    }
+                }
+                return sb.toString();
+            })
+            .orElse("");
     }
 
     private static String shortDirection(Direction d) {

@@ -35,8 +35,10 @@ from backend.modpacks import export_instance_mrpack, install_modrinth_modpack, i
 from backend.nbt import is_world_locked
 from backend.modrinth import (
     check_and_update_mods,
+    get_project_details,
     install_fps_boost_pack,
     install_project_to_instance,
+    install_specific_version,
     search_projects,
 )
 from backend.news import (
@@ -635,6 +637,65 @@ class LauncherAPI:
             project_type=project_type,
             resolve_deps=True,
         )
+
+    def get_modrinth_project_details(
+        self, project_id: str, mc_version: str = "", loader: str = "", project_type: str = "mod"
+    ) -> dict[str, Any]:
+        return get_project_details(project_id, mc_version=mc_version, loader=loader, project_type=project_type)
+
+    def install_modrinth_version(
+        self, version_id: str, instance_id: str, project_type: str = "mod"
+    ) -> dict[str, Any]:
+        inst = self.instances.get_instance(instance_id)
+        if not inst:
+            raise ValueError("Instance introuvable")
+        return install_specific_version(
+            version_id=version_id,
+            instance_dir=self.instances.instance_game_dir(instance_id),
+            mc_version=inst.mc_version,
+            loader=inst.loader,
+            project_type=project_type,
+        )
+
+    def get_installed_mod_identifiers(self, instance_id: str) -> list[str]:
+        gdir = self.instances.instance_game_dir(instance_id)
+        ids: set[str] = set()
+        for sub in ("mods", "resourcepacks", "shaderpacks"):
+            d = gdir / sub
+            if not d.exists():
+                continue
+            for p in d.iterdir():
+                name = p.name.lower()
+                if name.endswith(".disabled") or name.startswith("."):
+                    continue
+                ids.add(name)
+                ids.add(p.stem.lower())
+        return sorted(ids)
+
+    def verify_instance_files(self, instance_id: str) -> dict[str, Any]:
+        inst = self.instances.get_instance(instance_id)
+        if not inst:
+            raise ValueError("Instance introuvable")
+
+        def task() -> None:
+            try:
+                base = self.game_launcher.mojang.get_version_json(inst.mc_version)
+                self.game_launcher.mojang.ensure_version_files(
+                    base,
+                    base_version_id=inst.mc_version,
+                    progress_cb=lambda msg, cur, tot: self._emit(
+                        "progress", {"message": msg, "current": cur, "total": tot}
+                    ),
+                )
+                self._emit("verify_done", {"instance_id": inst.id, "instance_name": inst.name, "ok": True})
+            except Exception as exc:
+                self._emit("error", {"message": str(exc)})
+
+        threading.Thread(target=task, daemon=True).start()
+        return {"started": True}
+
+    def import_dropped_files(self, paths: list[str], instance_id: str = "") -> dict[str, Any]:
+        return {"imported": [], "warnings": [], "errors": [], "instance_id": instance_id}
 
     def install_fps_boost(self, instance_id: str) -> dict[str, Any]:
         return self.optimize_instance(instance_id, profile="balanced", install_mods=True)

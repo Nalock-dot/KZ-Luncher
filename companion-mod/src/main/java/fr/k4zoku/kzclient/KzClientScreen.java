@@ -130,24 +130,24 @@ public final class KzClientScreen extends Screen {
         st.hudEnabled = true;
         switch (profile) {
             case "PvP" -> {
-                st.hudFps = true; st.hudCps = true; st.hudKeystrokes = true;
-                st.hudArmor = true; st.modPotionHud = true; st.hudCoords = false;
-                st.modToggleSprint = true; st.hudWatermark = true;
+                st.hudFps = true; st.hudCps = true; st.hudPing = true; st.hudKeystrokes = true;
+                st.hudArmor = true; st.modPotionHud = true; st.hudCoords = false; st.hudBiome = false;
+                st.modToggleSprint = true; st.modZoom = true; st.hudWatermark = true;
             }
             case "Survie" -> {
-                st.hudFps = true; st.hudCps = false; st.hudKeystrokes = false;
-                st.hudArmor = true; st.modPotionHud = true; st.hudCoords = true;
-                st.modToggleSprint = true; st.hudWatermark = true;
+                st.hudFps = true; st.hudCps = false; st.hudPing = false; st.hudKeystrokes = false;
+                st.hudArmor = true; st.modPotionHud = true; st.hudCoords = true; st.hudBiome = true;
+                st.modToggleSprint = true; st.modZoom = true; st.hudWatermark = true;
             }
             case "Stream" -> {
-                st.hudFps = true; st.hudCps = true; st.hudKeystrokes = false;
-                st.hudArmor = false; st.modPotionHud = false; st.hudCoords = false;
-                st.modToggleSprint = true; st.hudWatermark = true;
+                st.hudFps = true; st.hudCps = true; st.hudPing = false; st.hudKeystrokes = false;
+                st.hudArmor = false; st.modPotionHud = false; st.hudCoords = false; st.hudBiome = false;
+                st.modToggleSprint = true; st.modZoom = true; st.hudWatermark = true;
             }
             default -> {
-                st.hudFps = true; st.hudCps = true; st.hudKeystrokes = true;
-                st.hudArmor = true; st.modPotionHud = true; st.hudCoords = true;
-                st.modToggleSprint = true; st.hudWatermark = true;
+                st.hudFps = true; st.hudCps = true; st.hudPing = true; st.hudKeystrokes = true;
+                st.hudArmor = true; st.modPotionHud = true; st.hudCoords = true; st.hudBiome = false;
+                st.modToggleSprint = true; st.modZoom = true; st.hudWatermark = true;
             }
         }
         st.saveToDisk();
@@ -177,20 +177,23 @@ public final class KzClientScreen extends Screen {
         ModDef[] allMods = {
             new ModDef("⚡", "FPS", 1, () -> st.hudFps, () -> st.hudFps = !st.hudFps),
             new ModDef("🖱", "CPS", 1, () -> st.hudCps, () -> st.hudCps = !st.hudCps),
+            new ModDef("📶", "Ping HUD", 1, () -> st.hudPing, () -> st.hudPing = !st.hudPing),
             new ModDef("⌨", "Key Strokes", 1, () -> st.hudKeystrokes, () -> st.hudKeystrokes = !st.hudKeystrokes),
             new ModDef("🧭", "Coordinates", 1, () -> st.hudCoords, () -> st.hudCoords = !st.hudCoords),
+            new ModDef("🌿", "Biome HUD", 1, () -> st.hudBiome, () -> st.hudBiome = !st.hudBiome),
             new ModDef("🛡", "Armor Status", 1, () -> st.hudArmor, () -> st.hudArmor = !st.hudArmor),
             new ModDef("🧪", "Potion Effects", 1, () -> st.modPotionHud, () -> st.modPotionHud = !st.modPotionHud),
             new ModDef("🏃", "Toggle Sprint", 2, () -> st.modToggleSprint, () -> st.modToggleSprint = !st.modToggleSprint),
-            new ModDef("✦", "KZ Watermark", 1, () -> st.hudWatermark, () -> st.hudWatermark = !st.hudWatermark),
-            new ModDef("⇄", "HUD à Droite", 2, () -> st.hudRightSide, () -> st.hudRightSide = !st.hudRightSide)
+            new ModDef("🔍", "Zoom [C]", 2, () -> st.modZoom, () -> st.modZoom = !st.modZoom),
+            new ModDef("☀", "Fullbright [G]", 2, () -> st.modFullbright, () -> st.modFullbright = !st.modFullbright),
+            new ModDef("✦", "KZ Watermark", 1, () -> st.hudWatermark, () -> st.hudWatermark = !st.hudWatermark)
         };
 
         int cols = 3;
-        int gap = 6;
+        int gap = 5;
         int cardW = (cw - gap * (cols - 1)) / cols;
-        int cardH = 32;
-        int startY = cy + 24;
+        int cardH = 27;
+        int startY = cy + 22;
         int idx = 0;
 
         for (ModDef m : allMods) {

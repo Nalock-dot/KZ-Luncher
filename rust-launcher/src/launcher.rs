@@ -8,6 +8,7 @@ use crate::instances::{
     fetch_fabric_profile, fetch_quilt_profile, GameInstance, InstanceManager,
 };
 use crate::java_manager::{install_temurin_jre, probe_java_executable, select_best_java};
+use crate::modrinth::install_project_to_instance;
 use crate::mojang::{
     check_rules, get_os_arch, get_os_name, maven_artifact_key, maven_name_to_path, MojangClient,
     ProgressCb,
@@ -19,7 +20,7 @@ use chrono::Utc;
 use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -486,6 +487,84 @@ impl ProcessTracker {
     }
 }
 
+/// Pre-flight check on Fabric/Quilt instances: inspect every enabled JAR's fabric.mod.json
+/// in milliseconds and auto-install Fabric API if a mod requires it and it's missing.
+pub fn preflight_fabric_dependencies(
+    game_dir: &Path,
+    mc_version: &str,
+    loader: &str,
+) -> Vec<String> {
+    if loader != "fabric" && loader != "quilt" {
+        return vec![];
+    }
+    let mods_dir = game_dir.join("mods");
+    let Ok(rd) = fs::read_dir(&mods_dir) else {
+        return vec![];
+    };
+
+    let mut installed_ids: HashSet<String> = HashSet::new();
+    let mut needs_fabric_api = false;
+
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !p.is_file() || !name.ends_with(".jar") {
+            continue;
+        }
+        if name.contains("fabric-api") || name.contains("qfapi") || name.contains("qsl") {
+            installed_ids.insert("fabric-api".to_string());
+        }
+        let Ok(file) = File::open(&p) else { continue };
+        let Ok(mut zf) = ZipArchive::new(file) else { continue };
+        let Ok(mut f) = zf.by_name("fabric.mod.json") else { continue };
+        let mut buf = String::new();
+        if f.read_to_string(&mut buf).is_err() {
+            continue;
+        }
+        let Ok(meta) = serde_json::from_str::<Value>(&buf) else { continue };
+        if let Some(id) = meta.get("id").and_then(|v| v.as_str()) {
+            installed_ids.insert(id.to_ascii_lowercase());
+        }
+        if let Some(provides) = meta.get("provides").and_then(|v| v.as_array()) {
+            for pr in provides {
+                if let Some(s) = pr.as_str() {
+                    installed_ids.insert(s.to_ascii_lowercase());
+                }
+            }
+        }
+        if let Some(deps) = meta.get("depends").and_then(|v| v.as_object()) {
+            if deps.contains_key("fabric-api")
+                || deps.contains_key("fabric")
+                || deps.keys().any(|k| k.starts_with("fabric-"))
+            {
+                needs_fabric_api = true;
+            }
+        }
+    }
+
+    let has_fabric_api = installed_ids.contains("fabric-api")
+        || installed_ids.contains("fabric")
+        || installed_ids.contains("quilted_fabric_api");
+
+    let mut notes = Vec::new();
+    if needs_fabric_api && !has_fabric_api {
+        let slug = if loader == "quilt" { "qsl" } else { "fabric-api" };
+        let mut visited = HashSet::new();
+        match install_project_to_instance(slug, game_dir, mc_version, loader, "mod", false, &mut visited) {
+            Ok(res) => {
+                let fname = res.get("filename").and_then(|v| v.as_str()).unwrap_or(slug);
+                notes.push(format!(
+                    "Dépendance manquante détectée → {fname} installé automatiquement !"
+                ));
+            }
+            Err(_) => {
+                notes.push("Attention : un mod exige Fabric API (installe-le depuis l'onglet Modrinth).".to_string());
+            }
+        }
+    }
+    notes
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_and_spawn_minecraft(
     instance_id: &str,
@@ -594,6 +673,9 @@ pub fn prepare_and_spawn_minecraft(
     log_cb(format!("[KZ Turbo] Java {actual_java_major} · {gc_mode}{prio}"));
 
     let game_dir = instances.instance_game_dir(&instance.id);
+    for pre_note in preflight_fabric_dependencies(&game_dir, &instance.mc_version, &instance.loader) {
+        log_cb(format!("[KZ Pre-Flight] {pre_note}"));
+    }
     for fix_note in ensure_stream_compatible_config(&game_dir) {
         log_cb(format!("[KZ Stream-Fix] {fix_note}"));
     }

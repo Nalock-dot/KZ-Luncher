@@ -623,3 +623,68 @@ fn test_https_modrinth_tls_configured() {
         ),
     }
 }
+
+#[test]
+fn test_v21_drag_drop_routing_installed_ids_and_crash_actions() {
+    let tmp = temp_test_dir("v21");
+    let sink = Arc::new(|_ev: UiEvent| {});
+    let api = LauncherApi::new(Some(tmp.clone()), String::new(), sink);
+
+    // 1. Create sample dropped files: .jar mod, .zip shader, .zip resourcepack, .png 64x64 skin
+    let drop_dir = tmp.join("drops");
+    fs::create_dir_all(&drop_dir).unwrap();
+
+    let mod_jar = drop_dir.join("cool-mod-1.0.jar");
+    {
+        let f = File::create(&mod_jar).unwrap();
+        let mut zf = ZipWriter::new(f);
+        zf.start_file("fabric.mod.json", SimpleFileOptions::default()).unwrap();
+        zf.write_all(br#"{"id":"cool_mod","name":"Cool Mod","version":"1.0.0"}"#).unwrap();
+        zf.finish().unwrap();
+    }
+
+    let shader_zip = drop_dir.join("MyShader.zip");
+    {
+        let f = File::create(&shader_zip).unwrap();
+        let mut zf = ZipWriter::new(f);
+        zf.start_file("shaders/gbuffers_terrain.fsh", SimpleFileOptions::default()).unwrap();
+        zf.write_all(b"// shader").unwrap();
+        zf.finish().unwrap();
+    }
+
+    let rp_zip = drop_dir.join("MyPack.zip");
+    {
+        let f = File::create(&rp_zip).unwrap();
+        let mut zf = ZipWriter::new(f);
+        zf.start_file("pack.mcmeta", SimpleFileOptions::default()).unwrap();
+        zf.write_all(b"{}").unwrap();
+        zf.finish().unwrap();
+    }
+
+    let skin_png = drop_dir.join("HeroSkin.png");
+    fs::write(&skin_png, build_fallback_steve_png()).unwrap();
+
+    let drop_res = api.import_dropped_paths(
+        vec![mod_jar, shader_zip, rp_zip, skin_png],
+        Some("default-vanilla".to_string()),
+    );
+    let imported = drop_res["imported"].as_array().unwrap();
+    assert_eq!(imported.len(), 4);
+    assert!(imported.iter().any(|x| x["kind"] == "mod"));
+    assert!(imported.iter().any(|x| x["kind"] == "shader"));
+    assert!(imported.iter().any(|x| x["kind"] == "resourcepack"));
+    assert!(imported.iter().any(|x| x["kind"] == "skin"));
+
+    // 2. Installed identifiers include fabric.mod.json IDs (both underscore and hyphen forms)
+    let ids = api.collect_installed_identifiers("default-vanilla");
+    assert!(ids.contains(&"cool_mod".to_string()));
+    assert!(ids.contains(&"cool-mod".to_string()));
+
+    // 3. Actionable crash diagnostics return 1-click action_id
+    let oom = analyze_crash(&["java.lang.OutOfMemoryError: Java heap space".into()], 1).unwrap();
+    assert_eq!(oom["action_id"], "bump_ram");
+    let mod_dep = analyze_crash(&["ModResolutionException: Missing fabric-api".into()], 1).unwrap();
+    assert_eq!(mod_dep["action_id"], "install_fabric_api");
+
+    let _ = fs::remove_dir_all(&tmp);
+}

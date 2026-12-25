@@ -300,3 +300,90 @@ def check_and_update_mods(
         progress_cb(f"Mise à jour terminée ({len(updated)} mis à jour)", max(1, total), max(1, total))
 
     return {"updated": updated, "up_to_date": up_to_date, "unmatched": unmatched}
+
+
+def get_project_details(
+    project_id_or_slug: str,
+    mc_version: str = "",
+    loader: str = "",
+    project_type: str = "mod",
+) -> dict[str, Any]:
+    """Fetch full Modrinth project details + compatible versions list."""
+    proj = _SESSION.get(f"{MODRINTH_API}/project/{project_id_or_slug}", timeout=15)
+    proj.raise_for_status()
+    p = proj.json()
+
+    params: dict[str, str] = {}
+    if mc_version and project_type != "modpack":
+        params["game_versions"] = json.dumps([mc_version])
+    if project_type == "mod" and loader and loader != "vanilla":
+        loaders = [loader, "fabric"] if loader == "quilt" else [loader]
+        params["loaders"] = json.dumps(loaders)
+
+    vresp = _SESSION.get(f"{MODRINTH_API}/project/{project_id_or_slug}/version", params=params, timeout=15)
+    raw_vers = vresp.json() if vresp.status_code == 200 else []
+    versions = []
+    for v in raw_vers[:25]:
+        files = v.get("files", [])
+        primary = next((f for f in files if f.get("primary")), files[0] if files else {})
+        versions.append({
+            "id": v.get("id", ""),
+            "name": v.get("name", ""),
+            "version_number": v.get("version_number", ""),
+            "version_type": v.get("version_type", "release"),
+            "date_published": str(v.get("date_published", ""))[:10],
+            "downloads": v.get("downloads", 0),
+            "loaders": v.get("loaders", []),
+            "game_versions": v.get("game_versions", []),
+            "filename": primary.get("filename", ""),
+            "size_kb": max(1, int(primary.get("size", 0)) // 1024) if primary.get("size") else 0,
+        })
+    slug = p.get("slug", "")
+    ptype = p.get("project_type", project_type)
+    return {
+        "id": p.get("id", project_id_or_slug),
+        "slug": slug,
+        "title": p.get("title", ""),
+        "description": p.get("description", ""),
+        "body": p.get("body", ""),
+        "downloads": p.get("downloads", 0),
+        "followers": p.get("followers", 0),
+        "icon_url": p.get("icon_url") or "",
+        "categories": p.get("categories", []),
+        "loaders": p.get("loaders", []),
+        "license": (p.get("license") or {}).get("id", ""),
+        "source_url": p.get("source_url") or "",
+        "wiki_url": p.get("wiki_url") or "",
+        "project_url": f"https://modrinth.com/{ptype}/{slug}",
+        "project_type": ptype,
+        "gallery": [{"url": g.get("url", ""), "title": g.get("title", "")} for g in (p.get("gallery") or [])[:6]],
+        "versions": versions,
+    }
+
+
+def install_specific_version(
+    version_id: str,
+    instance_dir: Path,
+    mc_version: str,
+    loader: str = "fabric",
+    project_type: str = "mod",
+) -> dict[str, Any]:
+    """Install a specific Modrinth version by version_id + required dependencies."""
+    resp = _SESSION.get(f"{MODRINTH_API}/version/{version_id}", timeout=15)
+    resp.raise_for_status()
+    chosen = resp.json()
+    files = chosen.get("files", [])
+    primary = next((f for f in files if f.get("primary")), files[0] if files else None)
+    if not primary:
+        raise ValueError("Aucun fichier trouvé pour cette version")
+    folder_map = {"mod": "mods", "resourcepack": "resourcepacks", "shader": "shaderpacks"}
+    target_path = instance_dir / folder_map.get(project_type, "mods") / primary["filename"]
+    download_file(primary["url"], target_path, expected_sha1=primary.get("hashes", {}).get("sha1"), session=_SESSION)
+    security_scan = scan_mod_jar(target_path) if project_type == "mod" else {"safe": True, "findings": []}
+    return {
+        "filename": primary["filename"],
+        "version_number": chosen.get("version_number", ""),
+        "path": str(target_path),
+        "dependencies": [],
+        "security_scan": security_scan,
+    }

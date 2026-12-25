@@ -23,7 +23,7 @@ Le cœur desktop de **KZ-Luncher** est entièrement réécrit en **Rust natif** 
 ### Client en jeu — Mod compagnon `KZ-Client` (Fabric 1.21.4)
 Déployé et synchronisé automatiquement en temps réel avec le launcher (`config/kz-client-sync.json`, zéro dépendance externe requise) :
 - **Écran Titre & Menu Pause personnalisés (style Lunar Client)** — Fond crépusculaire flouté avec parallaxe, blason hexagonal `K`, boutons en verre dépoli assortis à votre thème, dock d'icônes rapide et accès direct à vos serveurs favoris.
-- **Menu rapide `Shift Droit`** — Interface sombre mate avec profils (*Default, Arena PvP, Survie Chill, Stream HUD*), grille de modules activables en 1 clic (*FPS, CPS G/D, Keystrokes AZERTY/QWERTY, Coordonnées XYZ, Durabilité Armure, Effets de Potions, Toggle Sprint, Badge KZ*).
+- **Menu rapide `Shift Droit`** — Interface sombre mate avec profils (*Default, Arena PvP, Survie Chill, Stream HUD*), grille de 12 modules activables en 1 clic (*FPS, CPS G/D, Ping HUD, Keystrokes AZERTY/QWERTY, Coordonnées XYZ, Biome HUD, Durabilité Armure, Effets de Potions, Toggle Sprint, Zoom lissé `[C]`, Fullbright `[G]`, Badge KZ*).
 - **Cosmétiques 3D K4ZOKU visibles en jeu (`F5` & Inventaire)** — Capes pixel-art ondulantes en 8 segments, ailes 3D extrudées animées, couronne, halo rotatif, cornes Oni, oreilles Néko, bandeau, visière, lunettes 3D, masque tactique, katana 3D, écharpe, épaulettes et auras — compatibles **Vanilla, Sodium et Iris Shaders**.
 - **Commandes Solo en direct** — Jour/Nuit, Temps clair, Survie/Créatif/Aventure/Spectateur, Soin 20❤ + Faim, +30 XP et GameRules (*KeepInventory, Cycle Jour/Nuit, MobGriefing*) exécutés en direct sans quitter votre monde.
 
@@ -33,7 +33,7 @@ Déployé et synchronisé automatiquement en temps réel avec le launcher (`conf
 - **Casier Cosmétiques 3D K4ZOKU & Garde-robe Skins** — Prévisualisation 3D interactive dans le launcher (23 accessoires 3D séparés, teinte personnalisable, tenues sauvegardées) synchronisée en direct avec Minecraft.
 - **Profil style Discord (bas-gauche)** — Carte profil locale avec import d'avatar & bannière (`PNG/JPG/WEBP/GIF`), statut, tag de guilde et bio.
 - **6 Thèmes complets + Mode Fluide** — *KZ Carbon, Crimson, Cobalt, Amber, Monochrome* + thème secret *Cozy Pastel* : chaque couleur adapte la palette, les arrondis, le motif Hero, la forme des particules animées et la couleur de `KZ-Client` en jeu. Interrupteur **Fluide** (0 animation) en 1 clic.
-- **Modrinth, Modpacks `.mrpack`, Serveurs & Télémétrie** — Recherche & installation Modrinth avec dépendances automatiques, import/export `.mrpack`, raccourcis Bureau `.lnk`, ping serveur SLP en direct + Quick-Join 1 clic, RAM Minecraft en temps réel, Discord RPC, Palette `Ctrl+K`, Actualités et Analyseur de crash.
+- **Modrinth Pro, Glisser-Déposer Natif & Diagnostic 1-Clic** — Badges *Installé ✓*, fiche détaillée avec galerie & sélecteur exact de version, glisser-déposer natif (`.jar`, `.zip` shaders/packs, `.mrpack`, skins `.png` 64×64), pré-vol automatique `Fabric API` avant lancement, réparation SHA-1 en 1 clic, bannière de crash actionnable + export rapport Markdown Discord, raccourcis Bureau `.lnk`, ping serveur SLP + Quick-Join, RAM Minecraft temps réel et Discord RPC.
 
 ---
 
