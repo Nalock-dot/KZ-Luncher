@@ -610,3 +610,16 @@ fn test_rust_api_covers_100_percent_of_frontend_calls() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_https_modrinth_tls_configured() {
+    // Verify ureq Agent has Windows native-tls configured (never fails with "no TLS backend is configured")
+    let res = kz_luncher::modrinth::search_projects("sodium", "mod", "1.21.4", "fabric", 3, "", "downloads");
+    match res {
+        Ok(hits) => assert!(!hits.is_empty(), "Expected Modrinth search hits for sodium"),
+        Err(err) => assert!(
+            !err.contains("no TLS backend"),
+            "TLS backend must be configured, got: {err}"
+        ),
+    }
+}

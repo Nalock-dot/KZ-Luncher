@@ -1,12 +1,26 @@
-//! Shared HTTP client helpers for KZ-Luncher (pure-Rust ureq + Windows native TLS).
+//! Shared HTTP client helpers for KZ-Luncher (pure-Rust ureq + Windows native TLS Schannel).
 
 use std::io::Read;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub const USER_AGENT: &str = "KZ-Luncher/2.0 (Rust; +https://github.com/Nalock-dot/KZ-Luncher)";
 
+fn shared_tls_connector() -> Arc<native_tls::TlsConnector> {
+    static CONNECTOR: OnceLock<Arc<native_tls::TlsConnector>> = OnceLock::new();
+    CONNECTOR
+        .get_or_init(|| {
+            Arc::new(
+                native_tls::TlsConnector::new()
+                    .expect("Impossible d'initialiser Windows native-tls (Schannel)"),
+            )
+        })
+        .clone()
+}
+
 pub fn http_agent(timeout_secs: u64) -> ureq::Agent {
     ureq::AgentBuilder::new()
+        .tls_connector(shared_tls_connector())
         .timeout_connect(Duration::from_secs(10))
         .timeout(Duration::from_secs(timeout_secs))
         .user_agent(USER_AGENT)
