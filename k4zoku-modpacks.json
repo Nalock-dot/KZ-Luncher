@@ -1,0 +1,29 @@
+[
+  {
+    "project_id": "1KVo5zza",
+    "slug": "fabulously-optimized",
+    "title": "K4ZOKU FPS Ultra (Fabulously Optimized)",
+    "tag": "FPS + Shaders",
+    "mc_version": "1.21.4",
+    "loader": "fabric",
+    "description": "Le pack de base K4ZOKU : Sodium, Lithium, Iris Shaders et zéro lag."
+  },
+  {
+    "project_id": "BYfVnHa7",
+    "slug": "simply-optimized",
+    "title": "K4ZOKU PvP Compétitif",
+    "tag": "PvP Pur",
+    "mc_version": "1.21.4",
+    "loader": "fabric",
+    "description": "Ultra léger, démarrage instantané, optimisé pour le PvP et le stream Discord."
+  },
+  {
+    "project_id": "1u6JkU5h",
+    "slug": "adrenaline",
+    "title": "K4ZOKU Adrenaline",
+    "tag": "Max FPS",
+    "mc_version": "1.21.4",
+    "loader": "fabric",
+    "description": "Focus 100% performances brutes pour les petites configurations."
+  }
+]

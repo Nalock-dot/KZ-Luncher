@@ -702,6 +702,12 @@
               <div class="cf-table-wrap">
                 <div class="cf-table-body" id="installed-worlds-list"></div>
               </div>
+              <div class="cf-mods-bar" style="margin-top:14px;">
+                <span class="muted">Sauvegardes <code>backups/</code> (Restauration en 1 clic)</span>
+              </div>
+              <div class="cf-table-wrap">
+                <div class="cf-table-body" id="installed-backups-list"></div>
+              </div>
             </div>
           </div>
 
@@ -814,6 +820,7 @@
           </div>
         </div>
 
+        <div id="k4zoku-modpacks-strip" class="kz-featured-packs hidden"></div>
         <div class="search-bar-row" style="flex-wrap:wrap;">
           <input type="text" id="modrinth-query" class="glass-input" style="flex:2;min-width:210px;" placeholder="Rechercher Sodium, Create, JEI, Fabulously Optimized, Shaders..." />
           <div class="kz-select-wrap">
@@ -1221,6 +1228,20 @@
               </div>
               <div class="toggle-row">
                 <div>
+                  <div class="toggle-title">Auto-backup des mondes Solo avant lancement</div>
+                  <div class="muted">Crée un .zip automatique de tes mondes dans backups/ avant chaque partie (conserve les 3 derniers)</div>
+                </div>
+                <input type="checkbox" id="set-auto-backup-worlds" class="switch" />
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Options globales partagées (touches, FOV, son)</div>
+                  <div class="muted">Synchronise automatiquement tes touches, sensibilité, langue et FOV entre toutes tes instances</div>
+                </div>
+                <input type="checkbox" id="set-sync-global-options" class="switch" />
+              </div>
+              <div class="toggle-row">
+                <div>
                   <div class="toggle-title">Fenêtre Windows native (Anti-bug Stream)</div>
                   <div class="muted">Recommandé si tu partages directement la fenêtre du launcher sur Discord / OBS (redémarrage requis)</div>
                 </div>
@@ -1427,8 +1448,10 @@
           <label>Modloader</label>
           <select id="new-inst-loader" class="glass-select">
             <option value="fabric">Fabric (Recommandé)</option>
-            <option value="vanilla">Vanilla</option>
+            <option value="neoforge">NeoForge (Moddé 1.20.4+ / 1.21+)</option>
+            <option value="forge">Forge (Modpacks classiques)</option>
             <option value="quilt">Quilt</option>
+            <option value="vanilla">Vanilla</option>
           </select>
         </div>
       </div>
@@ -1497,6 +1520,8 @@
           <select id="edit-inst-loader" class="glass-select">
             <option value="vanilla">Vanilla</option>
             <option value="fabric">Fabric</option>
+            <option value="neoforge">NeoForge</option>
+            <option value="forge">Forge</option>
             <option value="quilt">Quilt</option>
           </select>
         </div>

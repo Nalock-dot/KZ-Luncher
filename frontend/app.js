@@ -1557,6 +1557,10 @@ function renderSettings() {
   const compSwitch = document.getElementById("set-companion-mod");
   if (compSwitch) compSwitch.checked = s.companion_mod !== false;
   document.getElementById("set-minimize-launch").checked = Boolean(s.minimize_on_launch);
+  const autoBk = document.getElementById("set-auto-backup-worlds");
+  if (autoBk) autoBk.checked = Boolean(s.auto_backup_worlds);
+  const syncOpt = document.getElementById("set-sync-global-options");
+  if (syncOpt) syncOpt.checked = Boolean(s.sync_global_options);
   document.getElementById("set-auto-jvm").checked = s.auto_jvm_tuning !== false;
   document.getElementById("set-high-priority").checked = Boolean(s.high_priority);
   document.getElementById("set-native-frame").checked = Boolean(s.native_window_frame);
@@ -1963,15 +1967,17 @@ window.deleteMod = async (instanceId, filename) => {
 };
 
 async function refreshInstanceWorlds(instanceId) {
-  const worlds = await api().list_worlds(instanceId);
+  const [worlds, backups] = await Promise.all([
+    api().list_worlds(instanceId),
+    api().list_world_backups(instanceId).catch(() => []),
+  ]);
   const container = document.getElementById("installed-worlds-list");
   if (!worlds.length) {
     container.innerHTML = `<div class="cf-empty-row">Aucun monde trouvé dans <code>saves/</code> pour cette instance.</div>`;
-    return;
-  }
-  container.innerHTML = worlds
-    .map(
-      (w) => `
+  } else {
+    container.innerHTML = worlds
+      .map(
+        (w) => `
       <div class="cf-table-row cf-pack-row">
         <div class="cf-mod-cell">
           <div class="cf-mod-icon cf-mod-icon-fallback">
@@ -1983,17 +1989,62 @@ async function refreshInstanceWorlds(instanceId) {
           </div>
         </div>
         <div class="btn-row">
+          <button class="primary-btn" style="height:28px;padding:0 10px;" onclick="quickPlayWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')" title="Lancer directement ce monde (Quick Play)">&#x25B6; Jouer</button>
           <button class="ghost-btn" onclick="openWorldCheats('${jsArg(instanceId)}', '${jsArg(w.folder)}')">Commandes</button>
-          <button class="primary-btn" style="height:28px;padding:0 10px;" onclick="backupWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')">Backup .zip</button>
+          <button class="ghost-btn" onclick="backupWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')">Backup .zip</button>
           <button class="ghost-btn" onclick="openWorldFolder('${jsArg(w.path)}')">Dossier</button>
           <button class="cf-trash-btn" onclick="deleteWorld('${jsArg(instanceId)}', '${jsArg(w.folder)}')" title="Supprimer le monde">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
           </button>
         </div>
       </div>`
-    )
-    .join("");
+      )
+      .join("");
+  }
+
+  const bkContainer = document.getElementById("installed-backups-list");
+  if (bkContainer) {
+    if (!backups.length) {
+      bkContainer.innerHTML = `<div class="cf-empty-row">Aucune sauvegarde .zip pour le moment.</div>`;
+    } else {
+      bkContainer.innerHTML = backups
+        .map(
+          (b) => `
+        <div class="cf-table-row cf-pack-row">
+          <div class="cf-mod-cell">
+            <div class="cf-mod-text">
+              <div class="cf-mod-title">${escapeHtml(b.filename)}</div>
+              <div class="cf-mod-file">${b.size_mb} MB · ${escapeHtml(b.date)}</div>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="ghost-btn" onclick="restoreWorldBackup('${jsArg(instanceId)}', '${jsArg(b.filename)}')">Restaurer</button>
+          </div>
+        </div>`
+        )
+        .join("");
+    }
+  }
 }
+
+window.quickPlayWorld = async (instanceId, folder) => {
+  try {
+    showToast(`Quick Play : lancement direct sur "${folder}"...`, "info");
+    await api().launch_game(instanceId, "", folder);
+  } catch (err) {
+    showToast(`Erreur Quick Play : ${err}`, "error");
+  }
+};
+
+window.restoreWorldBackup = async (instanceId, filename) => {
+  try {
+    const res = await api().restore_world_backup(instanceId, filename);
+    showToast(`Backup restauré (${res.restored_files} fichiers) !`, "success");
+    await refreshInstanceWorlds(instanceId);
+  } catch (err) {
+    showToast(`Erreur restauration : ${err}`, "error");
+  }
+};
 
 window.backupWorld = async (instanceId, folder) => {
   try {
@@ -2203,6 +2254,41 @@ async function runModrinthSearch() {
   const loader = loaderChoice === "__instance__" ? (inst ? inst.loader : "") : loaderChoice;
 
   const container = document.getElementById("modrinth-results");
+  const k4Strip = document.getElementById("k4zoku-modpacks-strip");
+  if (k4Strip) {
+    if (state.modrinthType === "modpack") {
+      k4Strip.classList.remove("hidden");
+      if (!k4Strip.dataset.loaded) {
+        k4Strip.dataset.loaded = "1";
+        api().get_k4zoku_modpacks().then((packs) => {
+          if (!Array.isArray(packs) || !packs.length) return;
+          k4Strip.innerHTML = `
+            <div class="kz-featured-head">
+              <strong>Sélection Officielle K4ZOKU</strong>
+              <span class="muted">Packs optimisés et prêts en 1 clic</span>
+            </div>
+            <div class="kz-featured-grid">
+              ${packs
+                .map(
+                  (p) => `
+                <div class="kz-featured-card">
+                  <div class="kz-featured-top">
+                    <span class="kz-featured-tag">${escapeHtml(p.tag || "K4ZOKU")}</span>
+                    <span class="muted">${escapeHtml(p.mc_version || "")} · ${escapeHtml(p.loader || "fabric")}</span>
+                  </div>
+                  <div class="kz-featured-title">${escapeHtml(p.title)}</div>
+                  <div class="kz-featured-desc">${escapeHtml(p.description || "")}</div>
+                  <button class="primary-btn" style="height:28px;margin-top:8px;" onclick="installModpack('${jsArg(p.project_id)}', '${jsArg(p.title)}')">Installer en 1 clic</button>
+                </div>`
+                )
+                .join("")}
+            </div>`;
+        }).catch(() => {});
+      }
+    } else {
+      k4Strip.classList.add("hidden");
+    }
+  }
   container.innerHTML = `<div class="muted">Recherche sur Modrinth...</div>`;
   try {
     const [results, installedIds] = await Promise.all([
@@ -3501,6 +3587,8 @@ function setupEvents() {
       performance_mode: document.getElementById("set-perf-mode").checked,
       companion_mod: document.getElementById("set-companion-mod")?.checked ?? true,
       minimize_on_launch: document.getElementById("set-minimize-launch").checked,
+      auto_backup_worlds: Boolean(document.getElementById("set-auto-backup-worlds")?.checked),
+      sync_global_options: Boolean(document.getElementById("set-sync-global-options")?.checked),
       auto_jvm_tuning: document.getElementById("set-auto-jvm").checked,
       high_priority: document.getElementById("set-high-priority").checked,
       native_window_frame: document.getElementById("set-native-frame").checked,
@@ -3541,9 +3629,19 @@ function setupEvents() {
     const repo = document.getElementById("set-github-repo").value.trim();
     if (repo) await api().update_settings({ github_repo: repo });
     const res = await api().check_launcher_update();
-    if (res.update_available && res.release_url) {
-      showToast(`Nouvelle version v${res.latest_version} disponible !`, "success");
-      api().open_external_url(res.release_url);
+    if (res.update_available) {
+      if (res.download_url && confirm(`Nouvelle version v${res.latest_version} disponible !\n\nTélécharger, installer et redémarrer KZ-Luncher automatiquement ?`)) {
+        try {
+          showToast(`Téléchargement de KZ-Luncher v${res.latest_version}...`, "info");
+          await api().apply_github_update(res.download_url);
+        } catch (err) {
+          showToast(`Mise à jour auto échouée : ${err}`, "error");
+          if (res.release_url) api().open_external_url(res.release_url);
+        }
+      } else if (res.release_url) {
+        showToast(`Nouvelle version v${res.latest_version} disponible !`, "success");
+        api().open_external_url(res.release_url);
+      }
     } else {
       showToast(`KZ-Luncher est à jour (v${res.current_version}).`, "info");
     }

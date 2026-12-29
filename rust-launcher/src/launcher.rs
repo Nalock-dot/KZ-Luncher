@@ -5,7 +5,8 @@ use crate::config::{AccountProfile, ConfigManager};
 use crate::cosmetics::CosmeticsLocker;
 use crate::crash_analyzer::analyze_crash;
 use crate::instances::{
-    fetch_fabric_profile, fetch_quilt_profile, GameInstance, InstanceManager,
+    ensure_forge_profile, ensure_neoforge_profile, fetch_fabric_profile, fetch_quilt_profile,
+    save_instance_options_to_global, sync_global_options_to_instance, GameInstance, InstanceManager,
 };
 use crate::java_manager::{install_temurin_jre, probe_java_executable, select_best_java};
 use crate::modrinth::install_project_to_instance;
@@ -257,6 +258,7 @@ pub fn build_launch_command(
     config: &ConfigManager,
     natives_dir: &Path,
     quick_join_server: &str,
+    quick_play_world: &str,
     java_major: u32,
 ) -> Vec<String> {
     let game_dir = config.instances_dir().join(&instance.id);
@@ -426,6 +428,9 @@ pub fn build_launch_command(
             cmd.push("--port".to_string());
             cmd.push(port.to_string());
         }
+    } else if !quick_play_world.trim().is_empty() {
+        cmd.push("--quickPlaySingleplayer".to_string());
+        cmd.push(quick_play_world.trim().to_string());
     }
 
     cmd
@@ -569,6 +574,7 @@ pub fn preflight_fabric_dependencies(
 pub fn prepare_and_spawn_minecraft(
     instance_id: &str,
     quick_join_server: &str,
+    quick_play_world: &str,
     config: &ConfigManager,
     instances: &InstanceManager,
     account: &AccountProfile,
@@ -585,6 +591,20 @@ pub fn prepare_and_spawn_minecraft(
         .ok_or_else(|| format!("Instance introuvable : {instance_id}"))?;
 
     let base_version = mojang.get_version_json(&instance.mc_version)?;
+
+    let required_java = base_version
+        .pointer("/javaVersion/majorVersion")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(17) as u32;
+    let java_exe = match select_best_java(
+        required_java,
+        &config.runtimes_dir(),
+        &config.settings.java_path,
+    ) {
+        Some(p) => p,
+        None => install_temurin_jre(required_java, &config.runtimes_dir(), Some(progress_cb))?,
+    };
+
     let version_data = if instance.loader == "fabric" && !instance.loader_version.is_empty() {
         progress_cb(
             &format!("Chargement du profil Fabric {}...", instance.loader_version),
@@ -601,6 +621,33 @@ pub fn prepare_and_spawn_minecraft(
         );
         let quilt_json = fetch_quilt_profile(&instance.mc_version, &instance.loader_version)?;
         merge_version_profiles(&base_version, &quilt_json)
+    } else if instance.loader == "neoforge" && !instance.loader_version.is_empty() {
+        progress_cb(
+            &format!("Installation/Chargement de NeoForge {}...", instance.loader_version),
+            0,
+            1,
+        );
+        let nf_json = ensure_neoforge_profile(
+            &config.root_dir,
+            &config.cache_dir(),
+            &java_exe,
+            &instance.loader_version,
+        )?;
+        merge_version_profiles(&base_version, &nf_json)
+    } else if instance.loader == "forge" && !instance.loader_version.is_empty() {
+        progress_cb(
+            &format!("Installation/Chargement de Forge {}...", instance.loader_version),
+            0,
+            1,
+        );
+        let forge_json = ensure_forge_profile(
+            &config.root_dir,
+            &config.cache_dir(),
+            &java_exe,
+            &instance.mc_version,
+            &instance.loader_version,
+        )?;
+        merge_version_profiles(&base_version, &forge_json)
     } else {
         base_version.clone()
     };
@@ -611,19 +658,6 @@ pub fn prepare_and_spawn_minecraft(
         Some(progress_cb),
         16,
     )?;
-
-    let required_java = base_version
-        .pointer("/javaVersion/majorVersion")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(17) as u32;
-    let java_exe = match select_best_java(
-        required_java,
-        &config.runtimes_dir(),
-        &config.settings.java_path,
-    ) {
-        Some(p) => p,
-        None => install_temurin_jre(required_java, &config.runtimes_dir(), Some(progress_cb))?,
-    };
 
     let natives_dir = config.versions_dir().join(&instance.mc_version).join("natives");
     progress_cb("Extraction des librairies natives...", 98, 100);
@@ -645,14 +679,17 @@ pub fn prepare_and_spawn_minecraft(
         config,
         &natives_dir,
         quick_join_server,
+        quick_play_world,
         actual_java_major,
     );
 
     progress_cb("Lancement de Minecraft...", 100, 100);
-    let extra = if quick_join_server.trim().is_empty() {
-        String::new()
-    } else {
+    let extra = if !quick_join_server.trim().is_empty() {
         format!(" → serveur {quick_join_server}")
+    } else if !quick_play_world.trim().is_empty() {
+        format!(" → monde {quick_play_world}")
+    } else {
+        String::new()
     };
     log_cb(format!(
         "[KZ-Luncher] Lancement de {} ({} / {}){extra}",
@@ -673,6 +710,15 @@ pub fn prepare_and_spawn_minecraft(
     log_cb(format!("[KZ Turbo] Java {actual_java_major} · {gc_mode}{prio}"));
 
     let game_dir = instances.instance_game_dir(&instance.id);
+    if config.settings.auto_backup_worlds {
+        for bnote in instances.auto_backup_instance_worlds(&instance.id, 3) {
+            log_cb(format!("[KZ Backup] {bnote}"));
+        }
+    }
+    if config.settings.sync_global_options {
+        sync_global_options_to_instance(&config.root_dir, &game_dir);
+        log_cb("[KZ Options] Options globales synchronisées vers l'instance.".to_string());
+    }
     for pre_note in preflight_fabric_dependencies(&game_dir, &instance.mc_version, &instance.loader) {
         log_cb(format!("[KZ Pre-Flight] {pre_note}"));
     }
@@ -722,6 +768,9 @@ pub fn prepare_and_spawn_minecraft(
 
     let inst_id_owned = instance.id.clone();
     let instances_clone = instances.clone();
+    let sync_global_on_exit = config.settings.sync_global_options;
+    let root_dir_owned = config.root_dir.clone();
+    let game_dir_owned = game_dir.clone();
     let started = Instant::now();
 
     std::thread::spawn(move || {
@@ -774,6 +823,9 @@ pub fn prepare_and_spawn_minecraft(
 
         let elapsed = started.elapsed().as_secs();
         instances_clone.add_playtime(&inst_id_owned, elapsed);
+        if sync_global_on_exit {
+            save_instance_options_to_global(&root_dir_owned, &game_dir_owned);
+        }
         let logs_vec: Vec<String> = recent_logs
             .lock()
             .map(|q| q.iter().cloned().collect())

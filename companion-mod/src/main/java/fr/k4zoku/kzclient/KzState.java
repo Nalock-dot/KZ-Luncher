@@ -26,6 +26,7 @@ public final class KzState {
 
     public record ServerEntry(String name, String address) {}
     public record CosmeticOption(String id, String label) {}
+    public record Waypoint(String name, int x, int y, int z) {}
 
     public static final Map<String, List<CosmeticOption>> CATALOG = new LinkedHashMap<>();
     static {
@@ -97,13 +98,22 @@ public final class KzState {
     public boolean modPotionHud = true;
     public boolean modZoom = true;
     public boolean modFullbright = false;
+    public boolean modFreelook = true;
+    public boolean modCustomCrosshair = false;
+    public boolean hudWaypoints = true;
     public boolean hudPing = true;
     public boolean hudBiome = false;
     public boolean zoomHeld = false;
+    public boolean freelookHeld = false;
+    public float freelookYaw = 0f;
+    public float freelookPitch = 0f;
     public String activeProfile = "Default";
+    public String cosmeticsApiUrl = "";
 
     public final Map<String, String> equipped = new LinkedHashMap<>();
     public final List<ServerEntry> savedServers = new ArrayList<>();
+    public final List<Waypoint> waypoints = new ArrayList<>();
+    public final Map<String, int[]> hudPositions = new LinkedHashMap<>();
 
     private final Deque<Long> leftClicks = new ArrayDeque<>();
     private final Deque<Long> rightClicks = new ArrayDeque<>();
@@ -220,9 +230,38 @@ public final class KzState {
                 if (hud.has("potion_hud")) modPotionHud = hud.get("potion_hud").getAsBoolean();
                 if (hud.has("zoom")) modZoom = hud.get("zoom").getAsBoolean();
                 if (hud.has("fullbright")) modFullbright = hud.get("fullbright").getAsBoolean();
+                if (hud.has("freelook")) modFreelook = hud.get("freelook").getAsBoolean();
+                if (hud.has("custom_crosshair")) modCustomCrosshair = hud.get("custom_crosshair").getAsBoolean();
+                if (hud.has("waypoints_hud")) hudWaypoints = hud.get("waypoints_hud").getAsBoolean();
                 if (hud.has("ping")) hudPing = hud.get("ping").getAsBoolean();
                 if (hud.has("biome")) hudBiome = hud.get("biome").getAsBoolean();
                 if (hud.has("profile")) activeProfile = hud.get("profile").getAsString();
+                if (hud.has("positions") && hud.get("positions").isJsonObject()) {
+                    hudPositions.clear();
+                    JsonObject posObj = hud.getAsJsonObject("positions");
+                    for (String k : posObj.keySet()) {
+                        if (posObj.get(k).isJsonArray() && posObj.getAsJsonArray(k).size() >= 2) {
+                            JsonArray a = posObj.getAsJsonArray(k);
+                            hudPositions.put(k, new int[]{a.get(0).getAsInt(), a.get(1).getAsInt()});
+                        }
+                    }
+                }
+            }
+            if (root.has("cosmetics_api_url")) {
+                cosmeticsApiUrl = root.get("cosmetics_api_url").getAsString();
+            }
+            if (root.has("waypoints") && root.get("waypoints").isJsonArray()) {
+                waypoints.clear();
+                for (JsonElement el : root.getAsJsonArray("waypoints")) {
+                    if (el.isJsonObject()) {
+                        JsonObject w = el.getAsJsonObject();
+                        String wn = w.has("name") ? w.get("name").getAsString() : "WP";
+                        int wx = w.has("x") ? w.get("x").getAsInt() : 0;
+                        int wy = w.has("y") ? w.get("y").getAsInt() : 64;
+                        int wz = w.has("z") ? w.get("z").getAsInt() : 0;
+                        waypoints.add(new Waypoint(wn, wx, wy, wz));
+                    }
+                }
             }
 
             savedServers.clear();
@@ -295,9 +334,30 @@ public final class KzState {
             hud.addProperty("potion_hud", modPotionHud);
             hud.addProperty("zoom", modZoom);
             hud.addProperty("fullbright", modFullbright);
+            hud.addProperty("freelook", modFreelook);
+            hud.addProperty("custom_crosshair", modCustomCrosshair);
+            hud.addProperty("waypoints_hud", hudWaypoints);
             hud.addProperty("ping", hudPing);
             hud.addProperty("biome", hudBiome);
             hud.addProperty("profile", activeProfile);
+            JsonObject posObj = new JsonObject();
+            for (var pe : hudPositions.entrySet()) {
+                JsonArray arr = new JsonArray();
+                arr.add(pe.getValue()[0]);
+                arr.add(pe.getValue()[1]);
+                posObj.add(pe.getKey(), arr);
+            }
+            hud.add("positions", posObj);
+            JsonArray wpArr = new JsonArray();
+            for (Waypoint w : waypoints) {
+                JsonObject wo = new JsonObject();
+                wo.addProperty("name", w.name());
+                wo.addProperty("x", w.x());
+                wo.addProperty("y", w.y());
+                wo.addProperty("z", w.z());
+                wpArr.add(wo);
+            }
+            root.add("waypoints", wpArr);
             root.add("hud", hud);
 
             Files.writeString(p, GSON.toJson(root), StandardCharsets.UTF_8);

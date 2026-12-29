@@ -22,6 +22,12 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 pub const FABRIC_META_URL: &str = "https://meta.fabricmc.net/v2";
 pub const QUILT_META_URL: &str = "https://meta.quiltmc.org/v3";
+pub const NEOFORGE_VERSIONS_URL: &str =
+    "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge";
+pub const NEOFORGE_MAVEN_URL: &str = "https://maven.neoforged.net/releases";
+pub const FORGE_PROMOTIONS_URL: &str =
+    "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
+pub const FORGE_MAVEN_URL: &str = "https://maven.minecraftforge.net";
 
 fn default_loader() -> String { "vanilla".to_string() }
 fn default_icon() -> String { "aurora".to_string() }
@@ -488,6 +494,10 @@ impl InstanceManager {
             get_latest_fabric_loader(mc_version)?
         } else if loader == "quilt" {
             get_latest_quilt_loader(mc_version)?
+        } else if loader == "neoforge" {
+            get_latest_neoforge_loader(mc_version)?
+        } else if loader == "forge" {
+            get_latest_forge_loader(mc_version)?
         } else {
             String::new()
         };
@@ -556,7 +566,9 @@ impl InstanceManager {
         }
         if let Some(v) = updates.get("loader").and_then(|v| v.as_str()) {
             let clean = v.trim().to_ascii_lowercase();
-            if matches!(clean.as_str(), "vanilla" | "fabric" | "quilt") && clean != inst.loader {
+            if matches!(clean.as_str(), "vanilla" | "fabric" | "quilt" | "neoforge" | "forge")
+                && clean != inst.loader
+            {
                 inst.loader = clean;
                 loader_or_ver_changed = true;
             }
@@ -565,6 +577,8 @@ impl InstanceManager {
             inst.loader_version = match inst.loader.as_str() {
                 "fabric" => get_latest_fabric_loader(&inst.mc_version)?,
                 "quilt" => get_latest_quilt_loader(&inst.mc_version)?,
+                "neoforge" => get_latest_neoforge_loader(&inst.mc_version)?,
+                "forge" => get_latest_forge_loader(&inst.mc_version)?,
                 _ => String::new(),
             };
         }
@@ -639,6 +653,12 @@ impl InstanceManager {
                             loader_version = ver.to_string();
                         } else if uid == "org.quiltmc.quilt-loader" && !ver.is_empty() {
                             loader = "quilt".to_string();
+                            loader_version = ver.to_string();
+                        } else if uid == "net.neoforged" && !ver.is_empty() {
+                            loader = "neoforge".to_string();
+                            loader_version = ver.to_string();
+                        } else if uid == "net.minecraftforge" && !ver.is_empty() {
+                            loader = "forge".to_string();
                             loader_version = ver.to_string();
                         }
                     }
@@ -1520,6 +1540,154 @@ impl InstanceManager {
             "top_instances": top_instances,
         })
     }
+
+    /// Auto-backup all singleplayer worlds in an instance before launch, keeping at most `max_per_world` auto-backups.
+    pub fn auto_backup_instance_worlds(&self, instance_id: &str, max_per_world: usize) -> Vec<String> {
+        let gdir = self.instance_game_dir(instance_id);
+        let saves_dir = gdir.join("saves");
+        let backups_dir = gdir.join("backups");
+        let Ok(rd) = fs::read_dir(&saves_dir) else {
+            return vec![];
+        };
+        let _ = fs::create_dir_all(&backups_dir);
+        let ts = Local::now().format("%Y%m%d_%H%M%S").to_string();
+        let mut notes = Vec::new();
+
+        for entry in rd.flatten() {
+            let world_path = entry.path();
+            if !world_path.is_dir() || !world_path.join("level.dat").is_file() {
+                continue;
+            }
+            let world_name = entry.file_name().to_string_lossy().to_string();
+            let safe_world = slugify(&world_name);
+            let zip_name = format!("auto_{safe_world}_{ts}.zip");
+            let zip_path = backups_dir.join(&zip_name);
+
+            let Ok(file) = File::create(&zip_path) else {
+                continue;
+            };
+            let mut zf = ZipWriter::new(file);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            for w_entry in WalkDir::new(&world_path).into_iter().flatten() {
+                if !w_entry.file_type().is_file() {
+                    continue;
+                }
+                if w_entry.file_name().to_string_lossy() == "session.lock" {
+                    continue;
+                }
+                if let Ok(rel) = w_entry.path().strip_prefix(&saves_dir) {
+                    let arc = rel.to_string_lossy().replace('\\', "/");
+                    if zf.start_file(arc, opts).is_ok() {
+                        if let Ok(raw) = fs::read(w_entry.path()) {
+                            let _ = zf.write_all(&raw);
+                        }
+                    }
+                }
+            }
+            if zf.finish().is_ok() {
+                notes.push(format!("Backup auto créé : {zip_name}"));
+                // Rotate old auto-backups for this world
+                let prefix = format!("auto_{safe_world}_");
+                let mut existing: Vec<PathBuf> = fs::read_dir(&backups_dir)
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.starts_with(&prefix) && s.ends_with(".zip"))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                existing.sort();
+                while existing.len() > max_per_world.max(1) {
+                    if let Some(oldest) = existing.first().cloned() {
+                        let _ = fs::remove_file(oldest);
+                        existing.remove(0);
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        notes
+    }
+
+    pub fn list_world_backups(&self, instance_id: &str) -> Vec<Value> {
+        let backups_dir = self.instance_game_dir(instance_id).join("backups");
+        let Ok(rd) = fs::read_dir(&backups_dir) else {
+            return vec![];
+        };
+        let mut items: Vec<(f64, Value)> = Vec::new();
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("zip")) != Some(true) {
+                continue;
+            }
+            let Ok(md) = fs::metadata(&p) else { continue };
+            let mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let date_str = md
+                .modified()
+                .ok()
+                .map(|st| DateTime::<Local>::from(st).format("%d/%m/%Y %H:%M").to_string())
+                .unwrap_or_default();
+            items.push((
+                mtime,
+                json!({
+                    "filename": e.file_name().to_string_lossy(),
+                    "size_mb": ((md.len() as f64 / (1024.0 * 1024.0)) * 100.0).round() / 100.0,
+                    "date": date_str,
+                }),
+            ));
+        }
+        items.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        items.into_iter().map(|(_, v)| v).collect()
+    }
+
+    pub fn restore_world_backup(&self, instance_id: &str, backup_filename: &str) -> Result<Value, String> {
+        if !is_safe_filename(backup_filename) || !backup_filename.to_ascii_lowercase().ends_with(".zip") {
+            return Err("Nom de sauvegarde invalide.".to_string());
+        }
+        let gdir = self.instance_game_dir(instance_id);
+        let zip_path = gdir.join("backups").join(backup_filename);
+        if !zip_path.is_file() {
+            return Err("Fichier de sauvegarde introuvable.".to_string());
+        }
+        let saves_dir = gdir.join("saves");
+        let _ = fs::create_dir_all(&saves_dir);
+
+        let file = File::open(&zip_path).map_err(|e| e.to_string())?;
+        let mut zf = ZipArchive::new(file).map_err(|e| format!("Archive ZIP invalide : {e}"))?;
+        let mut restored_files = 0usize;
+        for i in 0..zf.len() {
+            let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
+            let name = entry.name().to_string();
+            if name.contains("..") || name.starts_with('/') || name.starts_with('\\') {
+                continue;
+            }
+            let target = saves_dir.join(&name);
+            if name.ends_with('/') {
+                let _ = fs::create_dir_all(&target);
+            } else {
+                if let Some(p) = target.parent() {
+                    let _ = fs::create_dir_all(p);
+                }
+                if let Ok(mut dst) = File::create(&target) {
+                    if std::io::copy(&mut entry, &mut dst).is_ok() {
+                        restored_files += 1;
+                    }
+                }
+            }
+        }
+        Ok(json!({ "restored_files": restored_files, "backup": backup_filename }))
+    }
 }
 
 pub fn get_latest_fabric_loader(mc_version: &str) -> Result<String, String> {
@@ -1587,4 +1755,214 @@ pub fn get_latest_quilt_loader(mc_version: &str) -> Result<String, String> {
 pub fn fetch_quilt_profile(mc_version: &str, loader_version: &str) -> Result<Value, String> {
     let url = format!("{QUILT_META_URL}/versions/loader/{mc_version}/{loader_version}/profile/json");
     get_json(&url, 15)
+}
+
+/// Resolve the latest NeoForge version for a given MC version (e.g. 1.21.4 -> 21.4.x).
+pub fn get_latest_neoforge_loader(mc_version: &str) -> Result<String, String> {
+    let parts: Vec<&str> = mc_version.trim().split('.').collect();
+    if parts.len() < 2 || parts[0] != "1" {
+        return Err(format!("NeoForge non supporté pour Minecraft {mc_version}"));
+    }
+    let minor = parts[1];
+    let patch = parts.get(2).copied().unwrap_or("0");
+    let prefix = format!("{minor}.{patch}.");
+
+    let data = get_json(NEOFORGE_VERSIONS_URL, 15)?;
+    let versions = data
+        .get("versions")
+        .and_then(|v| v.as_array())
+        .ok_or("Réponse NeoForge invalide")?;
+
+    let matching: Vec<&str> = versions
+        .iter()
+        .filter_map(|v| v.as_str())
+        .filter(|v| v.starts_with(&prefix))
+        .collect();
+
+    if matching.is_empty() {
+        return Err(format!(
+            "NeoForge n'est pas disponible pour Minecraft {mc_version}"
+        ));
+    }
+    // Prefer latest non-beta, else latest matching
+    if let Some(stable) = matching.iter().rev().find(|v| !v.contains("beta")) {
+        return Ok((*stable).to_string());
+    }
+    Ok((*matching.last().unwrap()).to_string())
+}
+
+/// Resolve the recommended or latest Forge version for a given MC version.
+pub fn get_latest_forge_loader(mc_version: &str) -> Result<String, String> {
+    let data = get_json(FORGE_PROMOTIONS_URL, 15)?;
+    let promos = data
+        .get("promos")
+        .and_then(|v| v.as_object())
+        .ok_or("Réponse Forge promotions invalide")?;
+    let rec_key = format!("{mc_version}-recommended");
+    let lat_key = format!("{mc_version}-latest");
+    if let Some(v) = promos
+        .get(&rec_key)
+        .or_else(|| promos.get(&lat_key))
+        .and_then(|v| v.as_str())
+    {
+        return Ok(v.to_string());
+    }
+    Err(format!(
+        "Forge n'est pas disponible pour Minecraft {mc_version}"
+    ))
+}
+
+fn ensure_launcher_profiles_stub(root_dir: &Path) {
+    let p = root_dir.join("launcher_profiles.json");
+    if !p.exists() {
+        let _ = fs::write(&p, r#"{"profiles":{}}"#);
+    }
+}
+
+fn run_headless_modloader_installer(
+    java_exe: &str,
+    installer_jar: &Path,
+    root_dir: &Path,
+    label: &str,
+) -> Result<(), String> {
+    ensure_launcher_profiles_stub(root_dir);
+    let mut cmd = Command::new(java_exe);
+    cmd.arg("-jar")
+        .arg(installer_jar)
+        .arg("--installClient")
+        .arg(root_dir);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Échec du lancement de l'installeur {label} : {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let snippet: String = format!("{stderr}\n{stdout}")
+            .chars()
+            .take(350)
+            .collect();
+        return Err(format!("Installation {label} échouée : {snippet}"));
+    }
+    Ok(())
+}
+
+/// Ensure NeoForge is installed into `root_dir` and return its version JSON overlay.
+pub fn ensure_neoforge_profile(
+    root_dir: &Path,
+    cache_dir: &Path,
+    java_exe: &str,
+    loader_version: &str,
+) -> Result<Value, String> {
+    let profile_id = format!("neoforge-{loader_version}");
+    let json_path = root_dir
+        .join("versions")
+        .join(&profile_id)
+        .join(format!("{profile_id}.json"));
+    if !json_path.is_file() {
+        let url = format!(
+            "{NEOFORGE_MAVEN_URL}/net/neoforged/neoforge/{loader_version}/neoforge-{loader_version}-installer.jar"
+        );
+        let installer_path = cache_dir
+            .join("installers")
+            .join(format!("neoforge-{loader_version}-installer.jar"));
+        crate::mojang::download_file(&url, &installer_path, None, 60)?;
+        run_headless_modloader_installer(java_exe, &installer_path, root_dir, "NeoForge")?;
+    }
+    let raw = fs::read_to_string(&json_path)
+        .map_err(|e| format!("Profil NeoForge introuvable après installation : {e}"))?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
+}
+
+/// Ensure Forge is installed into `root_dir` and return its version JSON overlay.
+pub fn ensure_forge_profile(
+    root_dir: &Path,
+    cache_dir: &Path,
+    java_exe: &str,
+    mc_version: &str,
+    loader_version: &str,
+) -> Result<Value, String> {
+    let profile_id = format!("{mc_version}-forge-{loader_version}");
+    let json_path = root_dir
+        .join("versions")
+        .join(&profile_id)
+        .join(format!("{profile_id}.json"));
+    if !json_path.is_file() {
+        let full = format!("{mc_version}-{loader_version}");
+        let url = format!(
+            "{FORGE_MAVEN_URL}/net/minecraftforge/forge/{full}/forge-{full}-installer.jar"
+        );
+        let installer_path = cache_dir
+            .join("installers")
+            .join(format!("forge-{full}-installer.jar"));
+        crate::mojang::download_file(&url, &installer_path, None, 60)?;
+        run_headless_modloader_installer(java_exe, &installer_path, root_dir, "Forge")?;
+    }
+    let raw = fs::read_to_string(&json_path)
+        .map_err(|e| format!("Profil Forge introuvable après installation : {e}"))?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
+}
+
+/// Sync shared global Minecraft options (keybinds, FOV, sensitivity, sound, lang) to an instance.
+pub fn sync_global_options_to_instance(root_dir: &Path, game_dir: &Path) {
+    let global_file = root_dir.join("global_options.txt");
+    if !global_file.is_file() {
+        return;
+    }
+    let Ok(raw) = fs::read_to_string(&global_file) else {
+        return;
+    };
+    let mut map = HashMap::new();
+    for line in raw.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            if key.starts_with("key_")
+                || key.starts_with("soundCategory_")
+                || matches!(
+                    key,
+                    "fov" | "mouseSensitivity" | "lang" | "autoJump" | "rawMouseInput"
+                        | "invertYMouse" | "toggleSprint" | "toggleCrouch"
+                )
+            {
+                map.insert(key.to_string(), v.trim().to_string());
+            }
+        }
+    }
+    if !map.is_empty() {
+        merge_minecraft_options(&game_dir.join("options.txt"), &map);
+    }
+}
+
+/// Save an instance's keybinds/FOV/sensitivity/sound/lang back into global_options.txt.
+pub fn save_instance_options_to_global(root_dir: &Path, game_dir: &Path) {
+    let inst_file = game_dir.join("options.txt");
+    if !inst_file.is_file() {
+        return;
+    }
+    let Ok(raw) = fs::read_to_string(&inst_file) else {
+        return;
+    };
+    let mut map = HashMap::new();
+    for line in raw.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            if key.starts_with("key_")
+                || key.starts_with("soundCategory_")
+                || matches!(
+                    key,
+                    "fov" | "mouseSensitivity" | "lang" | "autoJump" | "rawMouseInput"
+                        | "invertYMouse" | "toggleSprint" | "toggleCrouch"
+                )
+            {
+                map.insert(key.to_string(), v.trim().to_string());
+            }
+        }
+    }
+    if !map.is_empty() {
+        merge_minecraft_options(&root_dir.join("global_options.txt"), &map);
+    }
 }

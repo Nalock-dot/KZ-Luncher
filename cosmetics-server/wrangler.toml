@@ -1,0 +1,9 @@
+name = "k4zoku-cosmetics-api"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# 1. Run: npx wrangler kv namespace create COSMETICS_KV
+# 2. Paste the generated ID below, then run: npx wrangler deploy
+[[kv_namespaces]]
+binding = "COSMETICS_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"

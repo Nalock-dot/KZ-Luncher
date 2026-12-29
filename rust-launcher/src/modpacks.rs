@@ -77,11 +77,10 @@ pub fn install_mrpack_file(
         ("fabric", v)
     } else if let Some(v) = deps.get("quilt-loader").and_then(|v| v.as_str()) {
         ("quilt", v)
-    } else if deps.contains_key("forge") || deps.contains_key("neoforge") {
-        return Err(
-            "Ce modpack utilise Forge/NeoForge (seuls Vanilla, Fabric et Quilt sont supportés pour le moment)."
-                .to_string(),
-        );
+    } else if let Some(v) = deps.get("neoforge").and_then(|v| v.as_str()) {
+        ("neoforge", v)
+    } else if let Some(v) = deps.get("forge").and_then(|v| v.as_str()) {
+        ("forge", v)
     } else {
         ("vanilla", "")
     };
@@ -287,6 +286,16 @@ pub fn export_instance_mrpack(
     } else if instance.loader == "quilt" && !instance.loader_version.is_empty() {
         deps.insert(
             "quilt-loader".into(),
+            Value::from(instance.loader_version.clone()),
+        );
+    } else if instance.loader == "neoforge" && !instance.loader_version.is_empty() {
+        deps.insert(
+            "neoforge".into(),
+            Value::from(instance.loader_version.clone()),
+        );
+    } else if instance.loader == "forge" && !instance.loader_version.is_empty() {
+        deps.insert(
+            "forge".into(),
             Value::from(instance.loader_version.clone()),
         );
     }

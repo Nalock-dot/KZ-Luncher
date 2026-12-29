@@ -22,10 +22,15 @@ pub const TRUSTED_DOWNLOAD_HOSTS: &[&str] = &[
     "meta.fabricmc.net",
     "maven.quiltmc.org",
     "meta.quiltmc.org",
+    "maven.neoforged.net",
+    "maven.minecraftforge.net",
+    "files.minecraftforge.net",
     "cdn.modrinth.com",
     "api.modrinth.com",
     "api.adoptium.net",
     "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "raw.githubusercontent.com",
     "github.com",
 ];
 

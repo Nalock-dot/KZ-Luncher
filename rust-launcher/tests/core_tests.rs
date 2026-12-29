@@ -523,11 +523,27 @@ fn test_launch_command_profiles_crash_news_ping_and_updater() {
         &cfg,
         &tmp.join("natives"),
         "mc.hypixel.net",
+        "",
         21,
     );
     assert!(cmd.contains(&"--fullscreen".to_string()));
     assert!(cmd.contains(&"--quickPlayMultiplayer".to_string()));
     assert!(cmd.contains(&"mc.hypixel.net:25565".to_string()));
+
+    let cmd_sp = build_launch_command(
+        "javaw.exe",
+        &merged,
+        "1.21.4",
+        &inst,
+        &acc,
+        &cfg,
+        &tmp.join("natives"),
+        "",
+        "MaSurvie",
+        21,
+    );
+    assert!(cmd_sp.contains(&"--quickPlaySingleplayer".to_string()));
+    assert!(cmd_sp.contains(&"MaSurvie".to_string()));
 
     assert!(analyze_crash(&["ok".into()], 0).is_none());
     let oom = analyze_crash(&["java.lang.OutOfMemoryError: Java heap space".into()], 1).unwrap();
@@ -737,6 +753,65 @@ fn test_v21_drag_drop_routing_installed_ids_and_crash_actions() {
         .instance_game_dir(imported_ext["id"].as_str().unwrap())
         .join("options.txt")
         .exists());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+
+#[test]
+fn test_auto_backup_restore_and_global_options_sync() {
+    use kz_luncher::instances::{save_instance_options_to_global, sync_global_options_to_instance};
+    use kz_luncher::security::validate_download_url;
+
+    // 1. NeoForge & Forge maven hosts are allowlisted
+    assert!(validate_download_url(
+        "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.4.1/neoforge-21.4.1-installer.jar",
+        false
+    )
+    .is_ok());
+    assert!(validate_download_url(
+        "https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar",
+        false
+    )
+    .is_ok());
+
+    // 2. Auto-backup worlds + rotation + restore
+    let tmp = temp_test_dir("autobackup");
+    let sink = Arc::new(|_ev: UiEvent| {});
+    let api = LauncherApi::new(Some(tmp.clone()), String::new(), sink);
+    let gdir = api.instances.instance_game_dir("default-vanilla");
+    let world = gdir.join("saves").join("SurvieTest");
+    fs::create_dir_all(&world).unwrap();
+    fs::write(world.join("level.dat"), b"fake-level-data-v1").unwrap();
+
+    let notes = api.instances.auto_backup_instance_worlds("default-vanilla", 3);
+    assert_eq!(notes.len(), 1);
+    let backups = api.instances.list_world_backups("default-vanilla");
+    assert_eq!(backups.len(), 1);
+    let bname = backups[0]["filename"].as_str().unwrap().to_string();
+
+    // Corrupt/modify world and restore
+    fs::write(world.join("level.dat"), b"corrupted").unwrap();
+    let res = api
+        .instances
+        .restore_world_backup("default-vanilla", &bname)
+        .unwrap();
+    assert!(res["restored_files"].as_u64().unwrap() >= 1);
+    assert_eq!(fs::read(world.join("level.dat")).unwrap(), b"fake-level-data-v1");
+
+    // 3. Global options sync
+    fs::write(
+        gdir.join("options.txt"),
+        "fov:0.35\nkey_key.jump:key.keyboard.space\nrenderDistance:16\n",
+    )
+    .unwrap();
+    save_instance_options_to_global(&tmp, &gdir);
+    let target_dir = tmp.join("other_inst");
+    fs::create_dir_all(&target_dir).unwrap();
+    sync_global_options_to_instance(&tmp, &target_dir);
+    let synced = fs::read_to_string(target_dir.join("options.txt")).unwrap();
+    assert!(synced.contains("fov:0.35"));
+    assert!(synced.contains("key_key.jump:key.keyboard.space"));
 
     let _ = fs::remove_dir_all(&tmp);
 }

@@ -61,9 +61,11 @@ public final class KzHudRenderer {
         if (!segments.isEmpty()) {
             String line = String.join("  ·  ", segments);
             int pillW = font.width(line) + 28;
-            int px = st.hudRightSide ? (sw - pillW - 8) : 8;
-            drawTacticalPill(g, font, px, y, pillW, 18, line, true, st);
-            y += 22;
+            int[] custom = st.hudPositions.get("stats");
+            int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
+            int py = custom != null ? custom[1] : y;
+            drawTacticalPill(g, font, px, py, pillW, 18, line, true, st);
+            if (custom == null) y += 22;
         }
 
         // 2. Coordinates + Cardinal Direction Pill
@@ -72,9 +74,11 @@ public final class KzHudRenderer {
             String dir = shortDirection(p.getDirection());
             String coords = String.format("XYZ  %d  %d  %d   [%s]", p.getBlockX(), p.getBlockY(), p.getBlockZ(), dir);
             int pillW = font.width(coords) + 16;
-            int px = st.hudRightSide ? (sw - pillW - 8) : 8;
-            drawTacticalPill(g, font, px, y, pillW, 17, coords, false, st);
-            y += 21;
+            int[] custom = st.hudPositions.get("coords");
+            int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
+            int py = custom != null ? custom[1] : y;
+            drawTacticalPill(g, font, px, py, pillW, 17, coords, false, st);
+            if (custom == null) y += 21;
         }
 
         // 2b. Biome Pill
@@ -83,37 +87,54 @@ public final class KzHudRenderer {
             if (!biome.isEmpty()) {
                 String txt = "BIOME  " + biome;
                 int pillW = font.width(txt) + 16;
-                int px = st.hudRightSide ? (sw - pillW - 8) : 8;
-                drawTacticalPill(g, font, px, y, pillW, 16, txt, false, st);
-                y += 19;
+                int[] custom = st.hudPositions.get("biome");
+                int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
+                int py = custom != null ? custom[1] : y;
+                drawTacticalPill(g, font, px, py, pillW, 16, txt, false, st);
+                if (custom == null) y += 19;
             }
         }
 
         // 3. Keystrokes Widget (Auto-adapts to AZERTY ZQSD or QWERTY WASD!)
         if (st.hudKeystrokes) {
             int kw = 64;
-            int kx = st.hudRightSide ? (sw - kw - 8) : 8;
-            renderKeystrokes(g, mc, font, kx, y + 2, st);
-            y += 82;
+            int[] custom = st.hudPositions.get("keystrokes");
+            int kx = custom != null ? custom[0] : (st.hudRightSide ? (sw - kw - 8) : 8);
+            int ky = custom != null ? custom[1] : (y + 2);
+            renderKeystrokes(g, mc, font, kx, ky, st);
+            if (custom == null) y += 82;
         }
 
         // 4. Active Potion Effects HUD
         if (st.modPotionHud && !mc.player.getActiveEffects().isEmpty()) {
+            int[] custom = st.hudPositions.get("potions");
+            int py = custom != null ? custom[1] : y;
             for (var eff : mc.player.getActiveEffects()) {
                 int sec = Math.max(0, eff.getDuration() / 20);
                 String time = String.format("%d:%02d", sec / 60, sec % 60);
                 String name = eff.getEffect().value().getDisplayName().getString();
                 String txt = name + " " + (eff.getAmplifier() + 1) + "  " + time;
                 int pw = font.width(txt) + 16;
-                int px = st.hudRightSide ? (sw - pw - 8) : 8;
-                drawTacticalPill(g, font, px, y, pw, 16, txt, false, st);
-                y += 19;
+                int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pw - 8) : 8);
+                drawTacticalPill(g, font, px, py, pw, 16, txt, false, st);
+                py += 19;
             }
+            if (custom == null) y = py;
         }
 
-        // 5. Armor Durability HUD (beside hotbar on right)
+        // 5. Armor Durability HUD (beside hotbar or custom dragged position)
         if (st.hudArmor) {
             renderArmorHud(g, mc, font, sw, sh, st);
+        }
+
+        // 6. Solo Waypoints HUD
+        if (st.hudWaypoints && !st.waypoints.isEmpty()) {
+            renderWaypointsHud(g, mc, font, sw, st);
+        }
+
+        // 7. Custom Crosshair Overlay
+        if (st.modCustomCrosshair) {
+            renderCustomCrosshair(g, sw, sh, st);
         }
     }
 
@@ -205,8 +226,9 @@ public final class KzHudRenderer {
         }
         if (pieces.isEmpty()) return;
 
-        int baseX = sw / 2 + 96;
-        int baseY = sh - 20 * pieces.size() - 4;
+        int[] customArmor = st.hudPositions.get("armor");
+        int baseX = customArmor != null ? customArmor[0] : (sw / 2 + 96);
+        int baseY = customArmor != null ? customArmor[1] : (sh - 20 * pieces.size() - 4);
         for (int i = 0; i < pieces.size(); i++) {
             ItemStack item = pieces.get(i);
             int iy = baseY + i * 19;
@@ -218,6 +240,42 @@ public final class KzHudRenderer {
                 g.drawString(font, String.valueOf(rem), baseX + 19, iy + 5, col, true);
             }
         }
+    }
+
+    private static void renderWaypointsHud(GuiGraphics g, Minecraft mc, Font font, int sw, KzState st) {
+        Player p = mc.player;
+        if (p == null) return;
+        int[] custom = st.hudPositions.get("waypoints");
+        int wx = custom != null ? custom[0] : (st.hudRightSide ? 8 : (sw - 146));
+        int wy = custom != null ? custom[1] : 8;
+        int shown = Math.min(4, st.waypoints.size());
+        for (int i = 0; i < shown; i++) {
+            KzState.Waypoint wp = st.waypoints.get(i);
+            double dx = wp.x() - p.getX();
+            double dz = wp.z() - p.getZ();
+            int dist = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
+            String line = "◆ " + wp.name() + "  ·  " + dist + "m";
+            int pw = font.width(line) + 16;
+            drawTacticalPill(g, font, wx, wy + i * 18, pw, 16, line, false, st);
+        }
+    }
+
+    private static void renderCustomCrosshair(GuiGraphics g, int sw, int sh, KzState st) {
+        int cx = sw / 2;
+        int cy = sh / 2;
+        int col = st.accent(255);
+        int bg = 0xCC000000;
+        // Crisp 1px dark outline + colored cross with center gap
+        g.fill(cx - 6, cy - 1, cx - 1, cy + 2, bg);
+        g.fill(cx + 2, cy - 1, cx + 7, cy + 2, bg);
+        g.fill(cx - 1, cy - 6, cx + 2, cy - 1, bg);
+        g.fill(cx - 1, cy + 2, cx + 2, cy + 7, bg);
+
+        g.fill(cx - 5, cy, cx - 2, cy + 1, col);
+        g.fill(cx + 3, cy, cx + 6, cy + 1, col);
+        g.fill(cx, cy - 5, cx + 1, cy - 2, col);
+        g.fill(cx, cy + 3, cx + 1, cy + 6, col);
+        g.fill(cx, cy, cx + 1, cy + 1, 0xFFFFFFFF);
     }
 
     public static void renderToast(GuiGraphics g, Font font, int sw, KzState st) {

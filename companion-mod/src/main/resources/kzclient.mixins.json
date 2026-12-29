@@ -11,7 +11,8 @@
     "MouseHandlerMixin",
     "PlayerRendererMixin",
     "GameRendererMixin",
-    "LightTextureMixin"
+    "LightTextureMixin",
+    "CameraMixin"
   ],
   "injectors": {
     "defaultRequire": 1

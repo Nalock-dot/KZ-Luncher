@@ -97,15 +97,15 @@ public final class KzClientScreen extends Screen {
             ));
         }
 
-        // Bottom-left blue/accent "HUD LAYOUT" button (like Lunar's EDIT HUD LAYOUT!)
+        // Bottom-left blue/accent "EDIT HUD LAYOUT" button (Lunar style drag & drop editor!)
         addRenderableWidget(new KzLunarButton(
             sideX, py + ph - 28, sideW, 20,
-            st.hudRightSide ? "HUD : DROITE" : "HUD : GAUCHE",
+            "EDIT HUD LAYOUT",
             true,
             () -> {
-                st.hudRightSide = !st.hudRightSide;
-                st.saveToDisk();
-                rebuildWidgets();
+                if (this.minecraft != null) {
+                    this.minecraft.setScreen(new KzHudEditorScreen(this));
+                }
             }
         ));
 
@@ -186,14 +186,17 @@ public final class KzClientScreen extends Screen {
             new ModDef("🏃", "Toggle Sprint", 2, () -> st.modToggleSprint, () -> st.modToggleSprint = !st.modToggleSprint),
             new ModDef("🔍", "Zoom [C]", 2, () -> st.modZoom, () -> st.modZoom = !st.modZoom),
             new ModDef("☀", "Fullbright [G]", 2, () -> st.modFullbright, () -> st.modFullbright = !st.modFullbright),
+            new ModDef("👁", "Freelook [ALT]", 2, () -> st.modFreelook, () -> st.modFreelook = !st.modFreelook),
+            new ModDef("✛", "Crosshair+", 1, () -> st.modCustomCrosshair, () -> st.modCustomCrosshair = !st.modCustomCrosshair),
+            new ModDef("◆", "Waypoints [N]", 1, () -> st.hudWaypoints, () -> st.hudWaypoints = !st.hudWaypoints),
             new ModDef("✦", "KZ Watermark", 1, () -> st.hudWatermark, () -> st.hudWatermark = !st.hudWatermark)
         };
 
         int cols = 3;
-        int gap = 5;
+        int gap = 4;
         int cardW = (cw - gap * (cols - 1)) / cols;
-        int cardH = 27;
-        int startY = cy + 22;
+        int cardH = 23;
+        int startY = cy + 20;
         int idx = 0;
 
         for (ModDef m : allMods) {

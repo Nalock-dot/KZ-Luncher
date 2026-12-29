@@ -105,10 +105,11 @@ fn mime_for_path(path: &str) -> &'static str {
     }
 }
 
-fn parse_cli_args() -> (String, bool) {
+fn parse_cli_args() -> (String, bool, Option<std::path::PathBuf>) {
     let mut args = std::env::args().skip(1);
     let mut launch_id = String::new();
     let mut self_check = false;
+    let mut mrpack_file = None;
     while let Some(arg) = args.next() {
         if arg == "--launch" {
             if let Some(val) = args.next() {
@@ -118,9 +119,14 @@ fn parse_cli_args() -> (String, bool) {
             launch_id = val.to_string();
         } else if arg == "--version" || arg == "--self-check" {
             self_check = true;
+        } else if arg.to_ascii_lowercase().ends_with(".mrpack") {
+            let p = std::path::PathBuf::from(&arg);
+            if p.is_file() {
+                mrpack_file = Some(p);
+            }
         }
     }
-    (launch_id, self_check)
+    (launch_id, self_check, mrpack_file)
 }
 
 #[cfg(windows)]
@@ -187,7 +193,7 @@ fn apply_embedded_window_icon(window: &tao::window::Window) {
 }
 
 fn main() {
-    let (auto_launch, self_check) = parse_cli_args();
+    let (auto_launch, self_check, initial_mrpack) = parse_cli_args();
     if self_check {
         let sink = Arc::new(|_ev: UiEvent| {});
         let api = LauncherApi::new(None, String::new(), sink);
@@ -219,6 +225,13 @@ fn main() {
     });
 
     let api = LauncherApi::new(None, auto_launch, event_sink);
+    if let Some(mrpack_path) = initial_mrpack {
+        let api_mr = Arc::clone(&api);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            api_mr.import_dropped_paths(vec![mrpack_path], None);
+        });
+    }
     let native_frame = api.config.lock().unwrap().settings.native_window_frame;
 
     let window = WindowBuilder::new()

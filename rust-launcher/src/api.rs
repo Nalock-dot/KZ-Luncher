@@ -28,7 +28,9 @@ use crate::security::{redact_sensitive_text, scan_mod_jar};
 use crate::server_ping::ping_servers_batch;
 use crate::shortcuts::create_instance_desktop_shortcut;
 use crate::skins::{fetch_player_skin_data_url, validate_minecraft_skin_png, SkinWardrobe};
-use crate::updater::{check_github_update, APP_VERSION, DISCORD_INVITE_URL};
+use crate::updater::{
+    check_github_update, download_and_apply_update, APP_VERSION, DISCORD_INVITE_URL,
+};
 use base64::Engine;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -1239,7 +1241,63 @@ impl LauncherApi {
             "launch_game" => {
                 let instance_id = arg_str(args, 0, "");
                 let quick_join_server = arg_str(args, 1, "");
-                self.start_launch_game(instance_id, quick_join_server)
+                let quick_play_world = arg_str(args, 2, "");
+                self.start_launch_game(instance_id, quick_join_server, quick_play_world)
+            }
+            "list_world_backups" => {
+                let instance_id = arg_str(args, 0, "");
+                Ok(Value::Array(self.instances.list_world_backups(&instance_id)))
+            }
+            "restore_world_backup" => {
+                let instance_id = arg_str(args, 0, "");
+                let backup_filename = arg_str(args, 1, "");
+                self.instances
+                    .restore_world_backup(&instance_id, &backup_filename)
+            }
+            "apply_github_update" => {
+                let download_url = arg_str(args, 0, "");
+                let res = download_and_apply_update(&download_url)?;
+                self.discord.close();
+                (self.event_sink)(UiEvent::Close);
+                Ok(res)
+            }
+            "get_k4zoku_modpacks" => {
+                let repo = self.config.lock().unwrap().settings.github_repo.clone();
+                let url = format!("https://raw.githubusercontent.com/{repo}/main/k4zoku-modpacks.json");
+                let remote = crate::http_util::get_json(&url, 6).ok();
+                if let Some(val) = remote.filter(|v| v.is_array()) {
+                    Ok(val)
+                } else {
+                    Ok(json!([
+                        {
+                            "project_id": "1KVo5zza",
+                            "slug": "fabulously-optimized",
+                            "title": "K4ZOKU FPS Ultra (Fabulously Optimized)",
+                            "tag": "FPS + Shaders",
+                            "mc_version": "1.21.4",
+                            "loader": "fabric",
+                            "description": "Le pack de base K4ZOKU : Sodium, Lithium, Iris Shaders et zéro lag."
+                        },
+                        {
+                            "project_id": "BYfVnHa7",
+                            "slug": "simply-optimized",
+                            "title": "K4ZOKU PvP Compétitif",
+                            "tag": "PvP Pur",
+                            "mc_version": "1.21.4",
+                            "loader": "fabric",
+                            "description": "Ultra léger, démarrage instantané, optimisé pour le PvP et le stream Discord."
+                        },
+                        {
+                            "project_id": "1u6JkU5h",
+                            "slug": "adrenaline",
+                            "title": "K4ZOKU Adrenaline",
+                            "tag": "Max FPS",
+                            "mc_version": "1.21.4",
+                            "loader": "fabric",
+                            "description": "Focus 100% performances brutes pour les petites configurations."
+                        }
+                    ]))
+                }
             }
             "stop_game" => {
                 let stopped = self.tracker.stop_game();
@@ -1336,6 +1394,7 @@ impl LauncherApi {
         self: &Arc<Self>,
         instance_id: String,
         quick_join_server: String,
+        quick_play_world: String,
     ) -> Result<Value, String> {
         if self.launching.load(Ordering::SeqCst) || self.game_running.load(Ordering::SeqCst) {
             return Ok(json!({
@@ -1408,6 +1467,7 @@ impl LauncherApi {
             let spawn_res = prepare_and_spawn_minecraft(
                 &instance_id,
                 &quick_join_server,
+                &quick_play_world,
                 &cfg_snapshot,
                 &api.instances,
                 &account,
