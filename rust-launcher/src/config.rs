@@ -104,6 +104,8 @@ pub fn get_system_info() -> SystemInfo {
     }
 }
 
+pub const DEFAULT_AZURE_CLIENT_ID: &str = "9737e4ec-8701-4e43-a106-f8601b39abd9";
+
 fn default_ram_mb() -> u32 { 4096 }
 fn default_jvm_args() -> String {
     "-XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M".to_string()
@@ -167,7 +169,7 @@ impl Default for LauncherSettings {
             github_repo: default_repo(),
             minimize_on_launch: false,
             close_on_launch: false,
-            azure_client_id: String::new(),
+            azure_client_id: DEFAULT_AZURE_CLIENT_ID.to_string(),
             active_instance_id: default_inst_id(),
             active_account_id: default_acc_id(),
             saved_servers: default_servers(),
@@ -293,6 +295,10 @@ impl ConfigManager {
             if parsed.settings.saved_servers.is_empty() {
                 parsed.settings.saved_servers = default_servers();
             }
+        }
+
+        if parsed.settings.azure_client_id.trim().is_empty() {
+            parsed.settings.azure_client_id = DEFAULT_AZURE_CLIENT_ID.to_string();
         }
 
         self.settings = parsed.settings;

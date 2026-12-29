@@ -13,6 +13,7 @@ from typing import Any
 from backend.security import protect_secret, unprotect_secret
 
 DEFAULT_ROOT = Path(os.environ.get("APPDATA", Path.home())) / ".kz-luncher"
+DEFAULT_AZURE_CLIENT_ID = "9737e4ec-8701-4e43-a106-f8601b39abd9"
 
 DEFAULT_SERVERS: list[dict[str, str]] = [
     {"name": "Hypixel", "address": "mc.hypixel.net"},
@@ -98,7 +99,7 @@ class LauncherSettings:
     github_repo: str = "Nalock-dot/KZ-Luncher"
     minimize_on_launch: bool = False
     close_on_launch: bool = False
-    azure_client_id: str = ""
+    azure_client_id: str = DEFAULT_AZURE_CLIENT_ID
     active_instance_id: str = "default-vanilla"
     active_account_id: str = "offline-player"
     saved_servers: list[dict[str, str]] = field(default_factory=lambda: [dict(s) for s in DEFAULT_SERVERS])
@@ -196,6 +197,8 @@ class ConfigManager:
         valid_keys = {f.name for f in LauncherSettings.__dataclass_fields__.values()}
         filtered = {k: v for k, v in raw_settings.items() if k in valid_keys}
         self.settings = LauncherSettings(**filtered)
+        if not self.settings.azure_client_id.strip():
+            self.settings.azure_client_id = DEFAULT_AZURE_CLIENT_ID
 
         legacy_addrs = {"play.mccisland.net", "eu.minemen.club", "play.wynncraft.com", "2b2t.org"}
         if any(s.get("address") in legacy_addrs for s in self.settings.saved_servers):

@@ -1154,13 +1154,18 @@ impl LauncherApi {
                 }))
             }
             "start_microsoft_login" => {
-                let client_id = self
+                let raw_cid = self
                     .config
                     .lock()
                     .unwrap()
                     .settings
                     .azure_client_id
                     .clone();
+                let client_id = if raw_cid.trim().is_empty() {
+                    crate::config::DEFAULT_AZURE_CLIENT_ID.to_string()
+                } else {
+                    raw_cid
+                };
                 let flow = auth::start_microsoft_device_flow(&client_id)?;
                 let device_code = flow
                     .get("device_code")
