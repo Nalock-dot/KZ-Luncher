@@ -40,6 +40,7 @@ const state = {
   liveRamMb: 0,
   managedInstanceId: "",
   instancesView: "grid",
+  instancesGroupFilter: "all",
   detailMainTab: "content",
   detailContentTab: "mods",
   detailModsCache: [],
@@ -662,32 +663,132 @@ function showInstancesGallery() {
   renderInstances();
 }
 
+function formatLastPlayed(isoStr) {
+  if (!isoStr) return "Jamais lancé";
+  const ts = Date.parse(isoStr);
+  if (Number.isNaN(ts)) return "Jamais lancé";
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin < 2) return "À l'instant";
+  if (diffMin < 60) return `Il y a ${diffMin} min`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return `Il y a ${diffH}h`;
+  const diffD = Math.floor(diffH / 24);
+  if (diffD === 1) return "Hier";
+  if (diffD < 30) return `Il y a ${diffD}j`;
+  return new Date(ts).toLocaleDateString("fr-FR");
+}
+
+function renderInstancesGroupBar() {
+  const bar = document.getElementById("instances-group-bar");
+  if (!bar) return;
+  const allCount = state.instances.length;
+  const favCount = state.instances.filter((i) => i.pinned).length;
+  const knownGroups = ["PvP", "Survie", "Modpacks", "Tests"];
+  const pills = [
+    { key: "all", label: "Toutes", count: allCount },
+    { key: "__fav__", label: "★ Favoris", count: favCount },
+  ];
+  for (const g of knownGroups) {
+    const cnt = state.instances.filter((i) => (i.group || "") === g).length;
+    if (cnt > 0 || state.instancesGroupFilter === g) {
+      pills.push({ key: g, label: g, count: cnt });
+    }
+  }
+  bar.innerHTML = pills
+    .map(
+      (p) =>
+        `<button class="cf-group-pill ${state.instancesGroupFilter === p.key ? "active" : ""}" onclick="setInstancesGroupFilter('${jsArg(p.key)}')">
+          <span>${escapeHtml(p.label)}</span>
+          <span class="cf-gp-cnt">${p.count}</span>
+        </button>`
+    )
+    .join("");
+}
+
+window.setInstancesGroupFilter = (key) => {
+  state.instancesGroupFilter = key;
+  renderInstances();
+};
+
+window.togglePinInstance = async (id, ev) => {
+  if (ev) ev.stopPropagation();
+  const inst = state.instances.find((i) => i.id === id);
+  if (!inst) return;
+  state.instances = await api().update_instance(id, { pinned: !inst.pinned });
+  renderInstances();
+  showToast(!inst.pinned ? `"${inst.name}" épinglée en favori ★` : `"${inst.name}" retirée des favoris`);
+};
+
+function hideInstanceContextMenu() {
+  const menu = document.getElementById("inst-context-menu");
+  if (menu) menu.classList.add("hidden");
+}
+
+window.openInstanceContextMenu = (id, ev) => {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  const inst = state.instances.find((i) => i.id === id);
+  const menu = document.getElementById("inst-context-menu");
+  if (!inst || !menu) return;
+
+  menu.innerHTML = `
+    <button class="kz-ctx-item" onclick="hideInstanceContextMenu(); playSpecificInstance('${jsArg(inst.id)}')">&#x25B6; Jouer</button>
+    <button class="kz-ctx-item" onclick="hideInstanceContextMenu(); openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">📦 Ouvrir les détails</button>
+    <button class="kz-ctx-item" onclick="hideInstanceContextMenu(); togglePinInstance('${jsArg(inst.id)}')">${inst.pinned ? "☆ Retirer des favoris" : "★ Épingler en favori"}</button>
+    <div class="kz-ctx-sep"></div>
+    <button class="kz-ctx-item" onclick="hideInstanceContextMenu(); openTurboModal('${jsArg(inst.id)}')">⚡ Optimiser FPS (KZ Turbo)</button>
+    <button class="kz-ctx-item" onclick="hideInstanceContextMenu(); openEditInstance('${jsArg(inst.id)}')">✏️ Modifier / Groupe / Touches</button>
+    <button class="kz-ctx-item" onclick="hideInstanceContextMenu(); openInstanceFolder('${jsArg(inst.id)}')">📂 Ouvrir le dossier</button>
+    <div class="kz-ctx-sep"></div>
+    <button class="kz-ctx-item" onclick="hideInstanceContextMenu(); createShortcut('${jsArg(inst.id)}')">🔗 Raccourci Bureau</button>
+    <button class="kz-ctx-item" onclick="hideInstanceContextMenu(); exportInstancePack('${jsArg(inst.id)}')">📤 Exporter (.mrpack)</button>
+    <button class="kz-ctx-item" onclick="hideInstanceContextMenu(); duplicateInstance('${jsArg(inst.id)}')">📋 Dupliquer</button>
+    ${
+      state.instances.length > 1
+        ? `<div class="kz-ctx-sep"></div><button class="kz-ctx-item danger" onclick="hideInstanceContextMenu(); deleteInstance('${jsArg(inst.id)}')">🗑️ Supprimer</button>`
+        : ""
+    }
+  `;
+  menu.classList.remove("hidden");
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const rect = menu.getBoundingClientRect();
+  const x = Math.min(ev ? ev.clientX : vw / 2, vw - rect.width - 10);
+  const y = Math.min(ev ? ev.clientY : vh / 2, vh - rect.height - 10);
+  menu.style.left = `${Math.max(8, x)}px`;
+  menu.style.top = `${Math.max(8, y)}px`;
+};
+window.hideInstanceContextMenu = hideInstanceContextMenu;
+
 function renderInstances() {
+  renderInstancesGroupBar();
   const grid = document.getElementById("instances-grid");
   const activeId = state.settings.active_instance_id;
   const query = (document.getElementById("instances-search")?.value || "").trim().toLowerCase();
   const loaderFilter = (document.getElementById("instances-loader-filter")?.value || "").toLowerCase();
   const sortBy = document.getElementById("instances-sort")?.value || "recent";
+  const grp = state.instancesGroupFilter || "all";
 
   let list = state.instances.filter((inst) => {
-    if (query && !`${inst.name} ${inst.mc_version} ${inst.loader}`.toLowerCase().includes(query)) return false;
+    if (grp === "__fav__" && !inst.pinned) return false;
+    if (grp !== "all" && grp !== "__fav__" && (inst.group || "") !== grp) return false;
+    if (query && !`${inst.name} ${inst.mc_version} ${inst.loader} ${inst.group || ""}`.toLowerCase().includes(query)) return false;
     if (loaderFilter && String(inst.loader || "").toLowerCase() !== loaderFilter) return false;
     return true;
   });
 
-  if (sortBy === "name") {
-    list.sort((a, b) => a.name.localeCompare(b.name));
-  } else if (sortBy === "playtime") {
-    list.sort((a, b) => (b.playtime_seconds || 0) - (a.playtime_seconds || 0));
-  } else if (sortBy === "mods") {
-    list.sort((a, b) => (b.mods_count || 0) - (a.mods_count || 0));
-  } else {
-    list.sort((a, b) => {
-      if (a.id === activeId) return -1;
-      if (b.id === activeId) return 1;
-      return String(b.last_played || "").localeCompare(String(a.last_played || ""));
-    });
-  }
+  // Always keep pinned instances at the top, then apply chosen sort
+  list.sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    if (sortBy === "name") return a.name.localeCompare(b.name);
+    if (sortBy === "playtime") return (b.playtime_seconds || 0) - (a.playtime_seconds || 0);
+    if (sortBy === "mods") return (b.mods_count || 0) - (a.mods_count || 0);
+    if (a.id === activeId) return -1;
+    if (b.id === activeId) return 1;
+    return String(b.last_played || "").localeCompare(String(a.last_played || ""));
+  });
 
   const isList = state.instancesView === "list";
   grid.className = isList ? "cf-instances-list" : "cf-instances-grid";
@@ -696,87 +797,74 @@ function renderInstances() {
     grid.innerHTML = `<div class="muted" style="padding:20px;">Aucune instance ne correspond à ton filtre.</div>`;
   } else if (isList) {
     grid.innerHTML = list
-      .map(
-        (inst) => `
-      <div class="cf-list-row ${inst.id === activeId ? "active" : ""}" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">
+      .map((inst) => {
+        const isPlaying = state.isGameRunning && inst.id === activeId;
+        return `
+      <div class="cf-list-row ${inst.id === activeId ? "active" : ""}" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')" oncontextmenu="openInstanceContextMenu('${jsArg(inst.id)}', event)">
         <div class="cf-list-thumb">${renderInstanceCoverHtml(inst, false)}</div>
         <div class="cf-list-main">
           <div class="cf-list-title">
+            <button class="cf-more-btn" style="width:22px;height:22px;color:${inst.pinned ? "#facc15" : "var(--muted)"};" onclick="togglePinInstance('${jsArg(inst.id)}', event)" title="Épingler">${inst.pinned ? "★" : "☆"}</button>
             <span>${escapeHtml(inst.name)}</span>
-            ${inst.id === activeId ? `<span class="hero-badge">ACTIVE</span>` : ""}
+            ${inst.group ? `<span class="cf-group-chip">${escapeHtml(inst.group)}</span>` : ""}
+            ${isPlaying ? `<span class="hero-badge" style="background:#22c55e;color:#052e16;">EN JEU</span>` : inst.id === activeId ? `<span class="hero-badge">ACTIVE</span>` : ""}
           </div>
           <div class="muted">
-            ${escapeHtml((inst.loader || "vanilla").toUpperCase())} ${escapeHtml(inst.mc_version)} · ${inst.mods_count || 0} mod(s) · ${formatPlaytime(inst.playtime_seconds)} · ${inst.ram_mb > 0 ? `${inst.ram_mb} MB` : "RAM globale"}
+            ${escapeHtml((inst.loader || "vanilla").toUpperCase())} ${escapeHtml(inst.mc_version)} · ${inst.mods_count || 0} mod(s) · ${formatPlaytime(inst.playtime_seconds)} · ${formatLastPlayed(inst.last_played)}
           </div>
         </div>
         <div class="btn-row" onclick="event.stopPropagation()">
           <button class="primary-btn" onclick="playSpecificInstance('${jsArg(inst.id)}')">&#x25B6; Jouer</button>
           <button class="ghost-btn" onclick="openTurboModal('${jsArg(inst.id)}')" title="Optimiser FPS (KZ Turbo)">FPS</button>
-          <button class="ghost-btn" onclick="openEditInstance('${jsArg(inst.id)}')" title="Modifier & Logo">Logo</button>
-          <button class="ghost-btn" onclick="openInstanceFolder('${jsArg(inst.id)}')" title="Ouvrir le dossier">Dossier</button>
-          <button class="ghost-btn" onclick="duplicateInstance('${jsArg(inst.id)}')" title="Dupliquer">Dupliquer</button>
-          ${
-            state.instances.length > 1
-              ? `<button class="danger-btn" onclick="deleteInstance('${jsArg(inst.id)}')" title="Supprimer">✕</button>`
-              : ""
-          }
+          <button class="ghost-btn" onclick="openInstanceContextMenu('${jsArg(inst.id)}', event)" title="Plus d'actions">⋯</button>
         </div>
-      </div>`
-      )
+      </div>`;
+      })
       .join("");
   } else {
-    grid.innerHTML = list
-      .map(
-        (inst) => `
-      <article class="cf-card ${inst.id === activeId ? "active" : ""}" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">
+    const cardsHtml = list
+      .map((inst) => {
+        const isPlaying = state.isGameRunning && inst.id === activeId;
+        return `
+      <article class="cf-card ${inst.id === activeId ? "active" : ""}" onclick="openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')" oncontextmenu="openInstanceContextMenu('${jsArg(inst.id)}', event)">
         <div class="cf-card-cover">
           ${renderInstanceCoverHtml(inst, true)}
+          <button class="cf-pin-btn ${inst.pinned ? "pinned" : ""}" onclick="togglePinInstance('${jsArg(inst.id)}', event)" title="${inst.pinned ? "Retirer des favoris" : "Épingler en favori"}">${inst.pinned ? "★" : "☆"}</button>
           <div class="cf-card-badges">
             <span class="cf-pill-badge" title="${escapeHtml(inst.loader)}">${renderLoaderChipIcon(inst.loader)}</span>
             <span class="cf-pill-badge">${escapeHtml(inst.mc_version)}</span>
           </div>
-          ${inst.id === activeId ? `<span class="cf-active-pill">ACTIVE</span>` : ""}
+          ${isPlaying ? `<span class="cf-playing-pill">● EN JEU</span>` : inst.id === activeId ? `<span class="cf-active-pill">ACTIVE</span>` : ""}
           <div class="cf-card-hover">
             <button class="primary-btn cf-hover-play" onclick="event.stopPropagation(); playSpecificInstance('${jsArg(inst.id)}')">&#x25B6; Jouer</button>
             <button class="ghost-btn cf-hover-open" onclick="event.stopPropagation(); openInstanceMods('${jsArg(inst.id)}', '${jsArg(inst.name)}')">Détails</button>
           </div>
         </div>
         <div class="cf-card-foot">
-          <div class="cf-card-meta">
-            <div class="cf-card-name" title="${escapeHtml(inst.name)}">${escapeHtml(inst.name)}</div>
-            <div class="cf-card-sub">${inst.mods_count || 0} mod(s) · ${formatPlaytime(inst.playtime_seconds)}</div>
+          <div class="cf-card-foot-row">
+            <div class="cf-card-meta" style="min-width:0;flex:1;">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <div class="cf-card-name" title="${escapeHtml(inst.name)}">${escapeHtml(inst.name)}</div>
+                ${inst.group ? `<span class="cf-group-chip">${escapeHtml(inst.group)}</span>` : ""}
+              </div>
+              <div class="cf-card-sub">${inst.mods_count || 0} mod(s) · ${formatPlaytime(inst.playtime_seconds)} · ${formatLastPlayed(inst.last_played)}</div>
+            </div>
+            <button class="cf-more-btn" onclick="openInstanceContextMenu('${jsArg(inst.id)}', event)" title="Actions (clic droit)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+            </button>
           </div>
         </div>
-        <div class="cf-card-actions" onclick="event.stopPropagation()">
-          <button class="cf-act-btn" onclick="openEditInstance('${jsArg(inst.id)}')" title="Modifier & Logo">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-          </button>
-          <button class="cf-act-btn" onclick="openTurboModal('${jsArg(inst.id)}')" title="Optimiser FPS (KZ Turbo)">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
-          </button>
-          <button class="cf-act-btn" onclick="openInstanceFolder('${jsArg(inst.id)}')" title="Ouvrir le dossier">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
-          </button>
-          <button class="cf-act-btn" onclick="exportInstancePack('${jsArg(inst.id)}')" title="Exporter (.mrpack)">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          </button>
-          <button class="cf-act-btn" onclick="createShortcut('${jsArg(inst.id)}')" title="Raccourci Bureau">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          </button>
-          <button class="cf-act-btn" onclick="duplicateInstance('${jsArg(inst.id)}')" title="Dupliquer">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          </button>
-          ${
-            state.instances.length > 1
-              ? `<button class="cf-act-btn cf-act-danger" onclick="deleteInstance('${jsArg(inst.id)}')" title="Supprimer">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
-                </button>`
-              : ""
-          }
-        </div>
-      </article>`
-      )
+      </article>`;
+      })
       .join("");
+
+    const newCardHtml = `
+      <button type="button" class="cf-new-card" onclick="document.getElementById('btn-new-instance').click()">
+        <div class="cf-new-card-plus">+</div>
+        <div style="font-weight:700;font-size:13px;">Nouvelle Instance</div>
+        <div style="font-size:11px;opacity:0.75;">Vanilla, Fabric, Quilt ou .mrpack</div>
+      </button>`;
+    grid.innerHTML = cardsHtml + newCardHtml;
   }
 
   // Keep open detail workspace header in sync if editing name/logo/RAM
@@ -1599,6 +1687,14 @@ window.openEditInstance = (id) => {
   document.getElementById("edit-inst-id").value = inst.id;
   document.getElementById("edit-inst-name").value = inst.name;
   document.getElementById("edit-inst-ram").value = inst.ram_mb || 0;
+  document.getElementById("edit-inst-group").value = inst.group || "";
+  document.getElementById("edit-inst-version").value = inst.mc_version || "1.21.4";
+  document.getElementById("edit-inst-loader").value = inst.loader || "vanilla";
+  const copySel = document.getElementById("edit-inst-copy-from");
+  const others = state.instances.filter((i) => i.id !== inst.id);
+  copySel.innerHTML = others.length
+    ? others.map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.name)} (${escapeHtml(o.mc_version)})</option>`).join("")
+    : `<option value="">Aucune autre instance</option>`;
   state.editIcon = inst.icon || "cube";
   state.editAccent = inst.accent || "#22c55e";
   renderIconPicker("edit-inst-icons", state.editIcon, (key) => {
@@ -2884,16 +2980,53 @@ function setupEvents() {
     const id = document.getElementById("edit-inst-id").value;
     const name = document.getElementById("edit-inst-name").value.trim();
     const ram_mb = Number(document.getElementById("edit-inst-ram").value) || 0;
-    state.instances = await api().update_instance(id, {
-      name,
-      ram_mb,
-      icon: state.editIcon,
-      accent: state.editAccent,
-    });
-    document.getElementById("modal-edit-instance").classList.add("hidden");
-    renderAll();
-    showToast("Instance mise à jour", "success");
+    const group = document.getElementById("edit-inst-group").value;
+    const mc_version = document.getElementById("edit-inst-version").value.trim();
+    const loader = document.getElementById("edit-inst-loader").value;
+    try {
+      state.instances = await api().update_instance(id, {
+        name,
+        ram_mb,
+        group,
+        mc_version,
+        loader,
+        icon: state.editIcon,
+        accent: state.editAccent,
+      });
+      document.getElementById("modal-edit-instance").classList.add("hidden");
+      renderAll();
+      showToast("Instance mise à jour", "success");
+    } catch (err) {
+      showToast(`Erreur : ${err}`, "error");
+    }
   };
+  document.getElementById("btn-edit-copy-keybinds").onclick = async () => {
+    const targetId = document.getElementById("edit-inst-id").value;
+    const sourceId = document.getElementById("edit-inst-copy-from").value;
+    if (!sourceId || !targetId) return;
+    try {
+      const res = await api().copy_instance_keybinds(sourceId, targetId);
+      showToast(`Copié : ${(res.copied || []).join(", ")} ✓`, "success");
+    } catch (err) {
+      showToast(`Erreur : ${err}`, "error");
+    }
+  };
+  document.getElementById("btn-import-external").onclick = async () => {
+    try {
+      const res = await api().import_external_instance_dialog();
+      if (res && res.imported) {
+        state.instances = res.instances || (await api().list_instances());
+        renderAll();
+        showToast(`Instance importée : ${res.instance?.name || "OK"} !`, "success");
+      }
+    } catch (err) {
+      showToast(`Erreur import : ${err}`, "error");
+    }
+  };
+  document.addEventListener("click", () => hideInstanceContextMenu());
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideInstanceContextMenu();
+  });
 
   // Instances Gallery Toolbar (Search, Filter, Sort, Grid/List)
   document.getElementById("instances-search").oninput = renderInstances;

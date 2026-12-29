@@ -41,6 +41,8 @@ pub struct GameInstance {
     pub last_played: String,
     pub playtime_seconds: u64,
     pub modpack_source: String,
+    pub pinned: bool,
+    pub group: String,
 }
 
 impl Default for GameInstance {
@@ -57,6 +59,8 @@ impl Default for GameInstance {
             last_played: String::new(),
             playtime_seconds: 0,
             modpack_source: String::new(),
+            pinned: false,
+            group: String::new(),
         }
     }
 }
@@ -504,6 +508,8 @@ impl InstanceManager {
             last_played: String::new(),
             playtime_seconds: 0,
             modpack_source: modpack_source.to_string(),
+            pinned: false,
+            group: String::new(),
         };
         self.save_instance(&inst)?;
         let mut val = serde_json::to_value(&inst).unwrap_or_else(|_| json!({}));
@@ -534,8 +540,219 @@ impl InstanceManager {
         if let Some(v) = updates.get("icon").and_then(|v| v.as_str()) {
             inst.icon = v.to_string();
         }
+        if let Some(v) = updates.get("pinned").and_then(|v| v.as_bool()) {
+            inst.pinned = v;
+        }
+        if let Some(v) = updates.get("group").and_then(|v| v.as_str()) {
+            inst.group = v.trim().chars().take(24).collect();
+        }
+        let mut loader_or_ver_changed = false;
+        if let Some(v) = updates.get("mc_version").and_then(|v| v.as_str()) {
+            let clean = v.trim();
+            if !clean.is_empty() && clean != inst.mc_version {
+                inst.mc_version = clean.to_string();
+                loader_or_ver_changed = true;
+            }
+        }
+        if let Some(v) = updates.get("loader").and_then(|v| v.as_str()) {
+            let clean = v.trim().to_ascii_lowercase();
+            if matches!(clean.as_str(), "vanilla" | "fabric" | "quilt") && clean != inst.loader {
+                inst.loader = clean;
+                loader_or_ver_changed = true;
+            }
+        }
+        if loader_or_ver_changed {
+            inst.loader_version = match inst.loader.as_str() {
+                "fabric" => get_latest_fabric_loader(&inst.mc_version)?,
+                "quilt" => get_latest_quilt_loader(&inst.mc_version)?,
+                _ => String::new(),
+            };
+        }
         self.save_instance(&inst)?;
         Ok(serde_json::to_value(&inst).unwrap_or_else(|_| json!({})))
+    }
+
+    /// Copy options.txt (keybinds, FOV, sensitivity) and servers.dat from one instance to another.
+    pub fn copy_instance_keybinds(
+        &self,
+        source_id: &str,
+        target_id: &str,
+    ) -> Result<Value, String> {
+        if source_id == target_id {
+            return Err("L'instance source et cible sont identiques.".to_string());
+        }
+        let src_dir = self.instance_game_dir(source_id);
+        let dst_dir = self.instance_game_dir(target_id);
+        if !src_dir.is_dir() || !dst_dir.is_dir() {
+            return Err("Instance introuvable.".to_string());
+        }
+        let mut copied = Vec::new();
+        for fname in ["options.txt", "servers.dat"] {
+            let src = src_dir.join(fname);
+            if src.is_file() {
+                fs::copy(&src, dst_dir.join(fname)).map_err(|e| e.to_string())?;
+                copied.push(fname);
+            }
+        }
+        if copied.is_empty() {
+            return Err("Aucun fichier options.txt ou servers.dat trouvé dans l'instance source.".to_string());
+        }
+        Ok(json!({ "copied": copied }))
+    }
+
+    /// Import an external Minecraft instance folder (Prism / MultiMC / Modrinth App / CurseForge / .minecraft).
+    pub fn import_external_instance_dir(&self, src_dir: &Path) -> Result<Value, String> {
+        if !src_dir.is_dir() {
+            return Err("Dossier d'instance invalide.".to_string());
+        }
+        let mut name = src_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Instance Importée")
+            .to_string();
+        let mut mc_version = "1.21.4".to_string();
+        let mut loader = "vanilla".to_string();
+        let mut loader_version = String::new();
+
+        // 1. Prism / MultiMC metadata (instance.cfg + mmc-pack.json)
+        let cfg_path = src_dir.join("instance.cfg");
+        if let Ok(txt) = fs::read_to_string(&cfg_path) {
+            for line in txt.lines() {
+                if let Some(val) = line.strip_prefix("name=") {
+                    if !val.trim().is_empty() {
+                        name = val.trim().to_string();
+                    }
+                }
+            }
+        }
+        let mmc_path = src_dir.join("mmc-pack.json");
+        if let Ok(txt) = fs::read_to_string(&mmc_path) {
+            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                if let Some(comps) = v.get("components").and_then(|c| c.as_array()) {
+                    for comp in comps {
+                        let uid = comp.get("uid").and_then(|s| s.as_str()).unwrap_or("");
+                        let ver = comp.get("version").and_then(|s| s.as_str()).unwrap_or("");
+                        if uid == "net.minecraft" && !ver.is_empty() {
+                            mc_version = ver.to_string();
+                        } else if uid == "net.fabricmc.fabric-loader" && !ver.is_empty() {
+                            loader = "fabric".to_string();
+                            loader_version = ver.to_string();
+                        } else if uid == "org.quiltmc.quilt-loader" && !ver.is_empty() {
+                            loader = "quilt".to_string();
+                            loader_version = ver.to_string();
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Modrinth App metadata (profile.json)
+        let mr_path = src_dir.join("profile.json");
+        if let Ok(txt) = fs::read_to_string(&mr_path) {
+            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                if let Some(n) = v.get("name").and_then(|s| s.as_str()) {
+                    if !n.trim().is_empty() {
+                        name = n.trim().to_string();
+                    }
+                }
+                if let Some(gv) = v.get("game_version").and_then(|s| s.as_str()) {
+                    mc_version = gv.to_string();
+                }
+                if let Some(ld) = v.get("loader").and_then(|s| s.as_str()) {
+                    if matches!(ld, "fabric" | "quilt" | "vanilla") {
+                        loader = ld.to_string();
+                    }
+                }
+                if let Some(lv) = v.get("loader_version").and_then(|s| s.as_str()) {
+                    loader_version = lv.to_string();
+                }
+            }
+        }
+
+        // 3. CurseForge metadata (minecraftinstance.json)
+        let cf_path = src_dir.join("minecraftinstance.json");
+        if let Ok(txt) = fs::read_to_string(&cf_path) {
+            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                if let Some(n) = v.get("name").and_then(|s| s.as_str()) {
+                    if !n.trim().is_empty() {
+                        name = n.trim().to_string();
+                    }
+                }
+                if let Some(gv) = v.get("gameVersion").and_then(|s| s.as_str()) {
+                    mc_version = gv.to_string();
+                }
+                if let Some(ml) = v.pointer("/baseModLoader/name").and_then(|s| s.as_str()) {
+                    let low = ml.to_ascii_lowercase();
+                    if low.contains("fabric") {
+                        loader = "fabric".to_string();
+                    } else if low.contains("quilt") {
+                        loader = "quilt".to_string();
+                    }
+                }
+            }
+        }
+
+        // Locate actual game directory (Prism uses .minecraft or minecraft subdirectory)
+        let game_src = if src_dir.join(".minecraft").is_dir() {
+            src_dir.join(".minecraft")
+        } else if src_dir.join("minecraft").is_dir() {
+            src_dir.join("minecraft")
+        } else {
+            src_dir.to_path_buf()
+        };
+
+        // Fallback: if mods/ contains fabric jars and loader is still vanilla, switch to fabric
+        if loader == "vanilla" && game_src.join("mods").is_dir() {
+            if let Ok(rd) = fs::read_dir(game_src.join("mods")) {
+                if rd.flatten().any(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .ends_with(".jar")
+                }) {
+                    loader = "fabric".to_string();
+                }
+            }
+        }
+
+        let created = self.create_instance(
+            &name,
+            &mc_version,
+            &loader,
+            "cube",
+            0,
+            "#3b82f6",
+            &loader_version,
+            "external-import",
+        )?;
+        let new_id = created
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or("ID instance manquant")?;
+        let dst_dir = self.instance_game_dir(new_id);
+
+        for sub in [
+            "mods",
+            "saves",
+            "resourcepacks",
+            "shaderpacks",
+            "datapacks",
+            "config",
+            "screenshots",
+        ] {
+            let s = game_src.join(sub);
+            if s.is_dir() {
+                let _ = copy_dir_recursive(&s, &dst_dir.join(sub));
+            }
+        }
+        for file in ["options.txt", "servers.dat"] {
+            let s = game_src.join(file);
+            if s.is_file() {
+                let _ = fs::copy(&s, dst_dir.join(file));
+            }
+        }
+
+        Ok(created)
     }
 
     pub fn set_instance_custom_icon(
@@ -591,6 +808,8 @@ impl InstanceManager {
             last_played: String::new(),
             playtime_seconds: 0,
             modpack_source: src.modpack_source,
+            pinned: false,
+            group: src.group,
         };
         self.save_instance(&cloned)?;
         Ok(serde_json::to_value(&cloned).unwrap_or_else(|_| json!({})))

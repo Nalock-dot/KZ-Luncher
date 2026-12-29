@@ -400,6 +400,10 @@
               <p class="muted" data-i18n="instances_sub">Clique sur une instance pour explorer ses mods, mondes, packs, journaux et captures.</p>
             </div>
             <div class="btn-row">
+              <button class="ghost-btn" id="btn-import-external" title="Importer un dossier Prism, MultiMC, Modrinth App, CurseForge ou .minecraft">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><polyline points="9 14 12 11 15 14"/></svg>
+                <span>Importer dossier</span>
+              </button>
               <button class="ghost-btn" id="btn-import-mrpack">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 <span data-i18n="btn_import_mrpack">Importer .mrpack</span>
@@ -451,6 +455,8 @@
               </button>
             </div>
           </div>
+
+          <div class="cf-group-bar" id="instances-group-bar"></div>
 
           <div class="cf-instances-grid" id="instances-grid"></div>
         </div>
@@ -1465,9 +1471,42 @@
         <label>Nom</label>
         <input type="text" id="edit-inst-name" class="glass-input" />
       </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label>Groupe / Catégorie</label>
+          <select id="edit-inst-group" class="glass-select">
+            <option value="">Aucun groupe</option>
+            <option value="PvP">PvP</option>
+            <option value="Survie">Survie</option>
+            <option value="Modpacks">Modpacks</option>
+            <option value="Tests">Tests</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>RAM dédiée en MB (0 = globale)</label>
+          <input type="number" id="edit-inst-ram" class="glass-input" min="0" max="32768" step="512" value="0" />
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label>Version Minecraft</label>
+          <input type="text" id="edit-inst-version" class="glass-input" placeholder="1.21.4" />
+        </div>
+        <div class="form-group">
+          <label>Mod Loader</label>
+          <select id="edit-inst-loader" class="glass-select">
+            <option value="vanilla">Vanilla</option>
+            <option value="fabric">Fabric</option>
+            <option value="quilt">Quilt</option>
+          </select>
+        </div>
+      </div>
       <div class="form-group">
-        <label>RAM dédiée en MB (0 = utiliser la RAM globale)</label>
-        <input type="number" id="edit-inst-ram" class="glass-input" min="0" max="32768" step="512" value="0" />
+        <label>Copier touches (options.txt) &amp; serveurs depuis une autre instance</label>
+        <div class="btn-row">
+          <select id="edit-inst-copy-from" class="glass-select" style="flex:1;"></select>
+          <button type="button" class="ghost-btn" id="btn-edit-copy-keybinds">Copier touches</button>
+        </div>
       </div>
       <div class="form-group">
         <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1750,6 +1789,9 @@
       <div class="drop-overlay-sub" id="drop-overlay-sub">Mods (.jar) · Shaders / Packs (.zip) · Modpacks (.mrpack) · Skins 64×64 (.png)</div>
     </div>
   </div>
+
+  <!-- CONTEXT MENU FOR INSTANCES (RIGHT-CLICK OR ...) -->
+  <div class="kz-ctx-menu hidden" id="inst-context-menu"></div>
 
   <div class="toast-container" id="toast-container"></div>
 

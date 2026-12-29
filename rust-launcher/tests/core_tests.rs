@@ -698,5 +698,45 @@ fn test_v21_drag_drop_routing_installed_ids_and_crash_actions() {
     let mod_dep = analyze_crash(&["ModResolutionException: Missing fabric-api".into()], 1).unwrap();
     assert_eq!(mod_dep["action_id"], "install_fabric_api");
 
+    // 4. Instances Pro: pinned, group, copy_instance_keybinds & external Prism/Modrinth import
+    let mut upd = Map::new();
+    upd.insert("pinned".into(), json!(true));
+    upd.insert("group".into(), json!("PvP"));
+    api.instances.update_instance("default-vanilla", &upd).unwrap();
+    let updated = api.instances.get_instance("default-vanilla").unwrap();
+    assert!(updated.pinned);
+    assert_eq!(updated.group, "PvP");
+
+    let target = api
+        .instances
+        .create_instance("Second", "1.21.4", "vanilla", "cube", 0, "#22c55e", "", "")
+        .unwrap();
+    let target_id = target["id"].as_str().unwrap();
+    fs::write(
+        api.instances.instance_game_dir("default-vanilla").join("options.txt"),
+        "lang:fr_fr\nkey_key.forward:key.keyboard.w\n",
+    )
+    .unwrap();
+    let copied = api.instances.copy_instance_keybinds("default-vanilla", target_id).unwrap();
+    assert_eq!(copied["copied"].as_array().unwrap().len(), 1);
+    assert!(api.instances.instance_game_dir(target_id).join("options.txt").exists());
+
+    let ext_dir = tmp.join("prism_sample");
+    fs::create_dir_all(ext_dir.join(".minecraft").join("saves").join("MyWorld")).unwrap();
+    fs::write(ext_dir.join("instance.cfg"), "name=Prism Survie\n").unwrap();
+    fs::write(
+        ext_dir.join("mmc-pack.json"),
+        r#"{"components":[{"uid":"net.minecraft","version":"1.21.4"}]}"#,
+    )
+    .unwrap();
+    fs::write(ext_dir.join(".minecraft").join("options.txt"), "fov:0.2\n").unwrap();
+    let imported_ext = api.instances.import_external_instance_dir(&ext_dir).unwrap();
+    assert_eq!(imported_ext["name"], "Prism Survie");
+    assert!(api
+        .instances
+        .instance_game_dir(imported_ext["id"].as_str().unwrap())
+        .join("options.txt")
+        .exists());
+
     let _ = fs::remove_dir_all(&tmp);
 }

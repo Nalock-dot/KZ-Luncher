@@ -539,6 +539,30 @@ impl LauncherApi {
                 }
                 Ok(Value::Array(self.instances.list_instances()))
             }
+            "copy_instance_keybinds" => {
+                let source_id = arg_str(args, 0, "");
+                let target_id = arg_str(args, 1, "");
+                self.instances.copy_instance_keybinds(&source_id, &target_id)
+            }
+            "import_external_instance_dialog" => {
+                let Some(folder) = rfd::FileDialog::new()
+                    .set_title("Choisir un dossier d'instance (Prism / Modrinth / CurseForge / .minecraft)")
+                    .pick_folder()
+                else {
+                    return Ok(json!({ "imported": false }));
+                };
+                let created = self.instances.import_external_instance_dir(&folder)?;
+                if let Some(id) = created.get("id").and_then(|v| v.as_str()) {
+                    let mut m = Map::new();
+                    m.insert("active_instance_id".into(), Value::from(id));
+                    self.config.lock().unwrap().update_settings(&m);
+                }
+                Ok(json!({
+                    "imported": true,
+                    "instance": created,
+                    "instances": self.instances.list_instances(),
+                }))
+            }
             "delete_instance" => {
                 let instance_id = arg_str(args, 0, "");
                 self.instances.delete_instance(&instance_id);
