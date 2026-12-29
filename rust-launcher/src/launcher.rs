@@ -570,6 +570,109 @@ pub fn preflight_fabric_dependencies(
     notes
 }
 
+/// Detect duplicate mod IDs and known incompatible mod pairs inside an instance's `mods/` folder.
+pub fn detect_mod_conflicts(game_dir: &Path) -> Vec<Value> {
+    let mods_dir = game_dir.join("mods");
+    let Ok(rd) = fs::read_dir(&mods_dir) else {
+        return vec![];
+    };
+
+    let mut by_id: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let mut filenames: Vec<String> = Vec::new();
+
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let fname = entry.file_name().to_string_lossy().to_string();
+        if !p.is_file() || !fname.to_ascii_lowercase().ends_with(".jar") {
+            continue;
+        }
+        filenames.push(fname.clone());
+        let mut mod_id = String::new();
+        if let Ok(file) = File::open(&p) {
+            if let Ok(mut zf) = ZipArchive::new(file) {
+                if let Ok(mut f) = zf.by_name("fabric.mod.json") {
+                    let mut buf = String::new();
+                    if f.read_to_string(&mut buf).is_ok() {
+                        if let Ok(v) = serde_json::from_str::<Value>(&buf) {
+                            if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
+                                mod_id = id.to_ascii_lowercase();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !mod_id.is_empty() {
+            by_id.entry(mod_id).or_default().push(fname);
+        }
+    }
+
+    let mut conflicts: Vec<Value> = Vec::new();
+    for (id, mut files) in by_id {
+        if files.len() > 1 {
+            files.sort();
+            let disable_targets: Vec<String> = files[..files.len() - 1].to_vec();
+            conflicts.push(json!({
+                "kind": "duplicate",
+                "title": format!("Doublon détecté : {id}"),
+                "detail": format!("Plusieurs versions installées : {}", files.join(", ")),
+                "files_to_disable": disable_targets,
+            }));
+        }
+    }
+
+    let find_matching = |needle: &str| -> Option<String> {
+        filenames
+            .iter()
+            .find(|f| f.to_ascii_lowercase().contains(needle))
+            .cloned()
+    };
+
+    let pairs = [
+        ("optifine", "sodium", "OptiFine est incompatible avec Sodium (risque de crash immédiat)."),
+        ("optifine", "iris", "OptiFine est incompatible avec Iris Shaders."),
+        ("rubidium", "sodium", "Rubidium et Sodium ne peuvent pas être utilisés ensemble."),
+        ("embeddium", "sodium", "Embeddium et Sodium sont redondants et incompatibles."),
+        ("canary", "lithium", "Canary et Lithium modifient les mêmes mécaniques (incompatibles)."),
+    ];
+    for (a, b, reason) in pairs {
+        if let (Some(fa), Some(fb)) = (find_matching(a), find_matching(b)) {
+            conflicts.push(json!({
+                "kind": "incompatible",
+                "title": format!("Conflit : {fa} ↔ {fb}"),
+                "detail": reason,
+                "files_to_disable": [fa],
+            }));
+        }
+    }
+
+    conflicts
+}
+
+/// Automatically disable conflicting/duplicate JAR files by renaming them to `.jar.disabled`.
+pub fn fix_mod_conflicts(game_dir: &Path) -> Value {
+    let conflicts = detect_mod_conflicts(game_dir);
+    let mods_dir = game_dir.join("mods");
+    let mut disabled = Vec::new();
+    for c in &conflicts {
+        if let Some(arr) = c.get("files_to_disable").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(fname) = item.as_str() {
+                    let src = mods_dir.join(fname);
+                    let dst = mods_dir.join(format!("{fname}.disabled"));
+                    if src.is_file() && fs::rename(&src, &dst).is_ok() {
+                        disabled.push(fname.to_string());
+                    }
+                }
+            }
+        }
+    }
+    json!({
+        "disabled": disabled,
+        "remaining": detect_mod_conflicts(game_dir).len(),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_and_spawn_minecraft(
     instance_id: &str,
@@ -721,6 +824,11 @@ pub fn prepare_and_spawn_minecraft(
     }
     for pre_note in preflight_fabric_dependencies(&game_dir, &instance.mc_version, &instance.loader) {
         log_cb(format!("[KZ Pre-Flight] {pre_note}"));
+    }
+    for conflict in detect_mod_conflicts(&game_dir) {
+        let title = conflict.get("title").and_then(|v| v.as_str()).unwrap_or("Conflit");
+        let detail = conflict.get("detail").and_then(|v| v.as_str()).unwrap_or("");
+        log_cb(format!("[KZ Conflit] {title} — {detail}"));
     }
     for fix_note in ensure_stream_compatible_config(&game_dir) {
         log_cb(format!("[KZ Stream-Fix] {fix_note}"));

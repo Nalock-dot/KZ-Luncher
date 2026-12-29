@@ -153,6 +153,20 @@ pub fn sync_companion_state(
         ("keystrokes", true),
         ("armor", true),
         ("watermark", true),
+        ("keystrokes", true),
+        ("armor", true),
+        ("toggle_sprint", true),
+        ("potion_hud", true),
+        ("zoom", true),
+        ("fullbright", false),
+        ("freelook", true),
+        ("custom_crosshair", false),
+        ("waypoints_hud", true),
+        ("ping", true),
+        ("biome", false),
+        ("compass", true),
+        ("clock", false),
+        ("auto_gg", false),
     ] {
         let val = existing
             .get("hud")
@@ -161,15 +175,27 @@ pub fn sync_companion_state(
             .unwrap_or(def);
         hud.insert(k.to_string(), Value::Bool(val));
     }
+    if let Some(existing_hud) = existing.get("hud").and_then(|h| h.as_object()) {
+        for keep_key in ["positions", "scales", "opacity", "profile"] {
+            if let Some(v) = existing_hud.get(keep_key) {
+                hud.insert(keep_key.to_string(), v.clone());
+            }
+        }
+    }
 
     let queue = existing
         .get("live_commands_queue")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
+    let waypoints = existing
+        .get("waypoints")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
 
     let payload = json!({
-        "version": "2.0.0",
+        "version": "2.2.0",
         "updated_at": now_ms(),
         "theme": theme_key,
         "theme_label": theme_label,
@@ -181,12 +207,14 @@ pub fn sync_companion_state(
         "guild_tag": profile.data.guild_tag,
         "custom_status": profile.data.custom_status,
         "status": profile.data.status,
+        "cosmetics_api_url": config.settings.cosmetics_api_url,
         "saved_servers": config.settings.saved_servers,
         "cosmetics": {
             "color": cosmetics.color,
             "equipped": cosmetics.equipped,
         },
         "hud": hud,
+        "waypoints": waypoints,
         "live_commands_queue": queue,
     });
     if let Ok(s) = serde_json::to_string_pretty(&payload) {

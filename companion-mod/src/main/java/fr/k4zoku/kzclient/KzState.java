@@ -101,19 +101,25 @@ public final class KzState {
     public boolean modFreelook = true;
     public boolean modCustomCrosshair = false;
     public boolean hudWaypoints = true;
+    public boolean hudCompass = true;
+    public boolean hudClock = false;
+    public boolean modAutoGg = false;
     public boolean hudPing = true;
     public boolean hudBiome = false;
+    public int hudOpacity = 215;
     public boolean zoomHeld = false;
     public boolean freelookHeld = false;
     public float freelookYaw = 0f;
     public float freelookPitch = 0f;
     public String activeProfile = "Default";
     public String cosmeticsApiUrl = "";
+    public final long sessionStartMs = System.currentTimeMillis();
 
     public final Map<String, String> equipped = new LinkedHashMap<>();
     public final List<ServerEntry> savedServers = new ArrayList<>();
     public final List<Waypoint> waypoints = new ArrayList<>();
     public final Map<String, int[]> hudPositions = new LinkedHashMap<>();
+    public final Map<String, Float> hudScales = new LinkedHashMap<>();
 
     private final Deque<Long> leftClicks = new ArrayDeque<>();
     private final Deque<Long> rightClicks = new ArrayDeque<>();
@@ -233,9 +239,21 @@ public final class KzState {
                 if (hud.has("freelook")) modFreelook = hud.get("freelook").getAsBoolean();
                 if (hud.has("custom_crosshair")) modCustomCrosshair = hud.get("custom_crosshair").getAsBoolean();
                 if (hud.has("waypoints_hud")) hudWaypoints = hud.get("waypoints_hud").getAsBoolean();
+                if (hud.has("compass")) hudCompass = hud.get("compass").getAsBoolean();
+                if (hud.has("clock")) hudClock = hud.get("clock").getAsBoolean();
+                if (hud.has("auto_gg")) modAutoGg = hud.get("auto_gg").getAsBoolean();
+                if (hud.has("opacity")) hudOpacity = Math.max(80, Math.min(255, hud.get("opacity").getAsInt()));
                 if (hud.has("ping")) hudPing = hud.get("ping").getAsBoolean();
                 if (hud.has("biome")) hudBiome = hud.get("biome").getAsBoolean();
                 if (hud.has("profile")) activeProfile = hud.get("profile").getAsString();
+                if (hud.has("scales") && hud.get("scales").isJsonObject()) {
+                    hudScales.clear();
+                    JsonObject scObj = hud.getAsJsonObject("scales");
+                    for (String k : scObj.keySet()) {
+                        float v = scObj.get(k).getAsFloat();
+                        hudScales.put(k, Math.max(0.6f, Math.min(1.8f, v)));
+                    }
+                }
                 if (hud.has("positions") && hud.get("positions").isJsonObject()) {
                     hudPositions.clear();
                     JsonObject posObj = hud.getAsJsonObject("positions");
@@ -337,9 +355,18 @@ public final class KzState {
             hud.addProperty("freelook", modFreelook);
             hud.addProperty("custom_crosshair", modCustomCrosshair);
             hud.addProperty("waypoints_hud", hudWaypoints);
+            hud.addProperty("compass", hudCompass);
+            hud.addProperty("clock", hudClock);
+            hud.addProperty("auto_gg", modAutoGg);
+            hud.addProperty("opacity", hudOpacity);
             hud.addProperty("ping", hudPing);
             hud.addProperty("biome", hudBiome);
             hud.addProperty("profile", activeProfile);
+            JsonObject scObj = new JsonObject();
+            for (var se : hudScales.entrySet()) {
+                scObj.addProperty(se.getKey(), se.getValue());
+            }
+            hud.add("scales", scObj);
             JsonObject posObj = new JsonObject();
             for (var pe : hudPositions.entrySet()) {
                 JsonArray arr = new JsonArray();
@@ -362,6 +389,9 @@ public final class KzState {
 
             Files.writeString(p, GSON.toJson(root), StandardCharsets.UTF_8);
             lastLoadedMtime = Files.getLastModifiedTime(p).toMillis();
+            if (!cosmeticsApiUrl.isBlank() && Minecraft.getInstance().getUser().getProfileId() != null) {
+                KzCosmeticsSync.pushLocalCosmetics(this, Minecraft.getInstance().getUser().getProfileId());
+            }
         } catch (Exception ignored) {
         }
     }

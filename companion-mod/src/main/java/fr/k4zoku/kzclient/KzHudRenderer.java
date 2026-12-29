@@ -64,7 +64,8 @@ public final class KzHudRenderer {
             int[] custom = st.hudPositions.get("stats");
             int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
             int py = custom != null ? custom[1] : y;
-            drawTacticalPill(g, font, px, py, pillW, 18, line, true, st);
+            drawScaled(g, px, py, st.hudScales.getOrDefault("stats", 1.0f), () ->
+                drawTacticalPill(g, font, 0, 0, pillW, 18, line, true, st));
             if (custom == null) y += 22;
         }
 
@@ -77,7 +78,8 @@ public final class KzHudRenderer {
             int[] custom = st.hudPositions.get("coords");
             int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
             int py = custom != null ? custom[1] : y;
-            drawTacticalPill(g, font, px, py, pillW, 17, coords, false, st);
+            drawScaled(g, px, py, st.hudScales.getOrDefault("coords", 1.0f), () ->
+                drawTacticalPill(g, font, 0, 0, pillW, 17, coords, false, st));
             if (custom == null) y += 21;
         }
 
@@ -90,9 +92,29 @@ public final class KzHudRenderer {
                 int[] custom = st.hudPositions.get("biome");
                 int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
                 int py = custom != null ? custom[1] : y;
-                drawTacticalPill(g, font, px, py, pillW, 16, txt, false, st);
+                drawScaled(g, px, py, st.hudScales.getOrDefault("biome", 1.0f), () ->
+                    drawTacticalPill(g, font, 0, 0, pillW, 16, txt, false, st));
                 if (custom == null) y += 19;
             }
+        }
+
+        // 2c. Real Clock + Session Timer Pill
+        if (st.hudClock) {
+            java.time.LocalTime now = java.time.LocalTime.now();
+            long elapsedSec = Math.max(0, (System.currentTimeMillis() - st.sessionStartMs) / 1000L);
+            String txt = String.format("%02d:%02d  ·  %02d:%02d", now.getHour(), now.getMinute(), elapsedSec / 60, elapsedSec % 60);
+            int pillW = font.width(txt) + 16;
+            int[] custom = st.hudPositions.get("clock");
+            int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
+            int py = custom != null ? custom[1] : y;
+            drawScaled(g, px, py, st.hudScales.getOrDefault("clock", 1.0f), () ->
+                drawTacticalPill(g, font, 0, 0, pillW, 16, txt, false, st));
+            if (custom == null) y += 19;
+        }
+
+        // 2d. Horizontal Compass (top center)
+        if (st.hudCompass && mc.player != null) {
+            renderCompassHud(g, font, sw, mc.player.getYRot(), st);
         }
 
         // 3. Keystrokes Widget (Auto-adapts to AZERTY ZQSD or QWERTY WASD!)
@@ -101,7 +123,8 @@ public final class KzHudRenderer {
             int[] custom = st.hudPositions.get("keystrokes");
             int kx = custom != null ? custom[0] : (st.hudRightSide ? (sw - kw - 8) : 8);
             int ky = custom != null ? custom[1] : (y + 2);
-            renderKeystrokes(g, mc, font, kx, ky, st);
+            drawScaled(g, kx, ky, st.hudScales.getOrDefault("keystrokes", 1.0f), () ->
+                renderKeystrokes(g, mc, font, 0, 0, st));
             if (custom == null) y += 82;
         }
 
@@ -138,6 +161,41 @@ public final class KzHudRenderer {
         }
     }
 
+    private static void drawScaled(GuiGraphics g, int x, int y, float scale, Runnable drawFn) {
+        g.pose().pushPose();
+        g.pose().translate(x, y, 0);
+        if (Math.abs(scale - 1.0f) > 0.01f) {
+            g.pose().scale(scale, scale, 1.0f);
+        }
+        drawFn.run();
+        g.pose().popPose();
+    }
+
+    private static void renderCompassHud(GuiGraphics g, Font font, int sw, float yawDeg, KzState st) {
+        int[] custom = st.hudPositions.get("compass");
+        int w = 176;
+        int h = 16;
+        int x = custom != null ? custom[0] : (sw - w) / 2;
+        int y = custom != null ? custom[1] : 8;
+        float scale = st.hudScales.getOrDefault("compass", 1.0f);
+        // Normalize Minecraft yaw (0=S, 90=W, 180=N, 270=E) to [0, 360)
+        float norm = ((yawDeg % 360f) + 360f) % 360f;
+        int deg = Math.round(norm);
+        String[] labels = {"S", "SW", "W", "NW", "N", "NE", "E", "SE"};
+        int idx = Math.round(norm / 45f) % 8;
+        int leftIdx = (idx + 7) % 8;
+        int rightIdx = (idx + 1) % 8;
+        String bar = labels[leftIdx] + "  ·  " + labels[idx] + " (" + deg + "°)  ·  " + labels[rightIdx];
+
+        drawScaled(g, x, y, scale, () -> {
+            g.fill(0, 0, w, h, st.surface(st.hudOpacity));
+            g.renderOutline(0, 0, w, h, KzState.argb(120, st.accentRgb));
+            g.fill(w / 2 - 1, 0, w / 2 + 1, 2, st.accent(255));
+            int tw = font.width(bar);
+            g.drawString(font, bar, (w - tw) / 2, 4, 0xFFF3F4F6, true);
+        });
+    }
+
     public static void drawTacticalPill(
         GuiGraphics g,
         Font font,
@@ -149,7 +207,7 @@ public final class KzHudRenderer {
         boolean withEmblem,
         KzState st
     ) {
-        int bg = st.surface(215);
+        int bg = st.surface(st.hudOpacity);
         int border = KzState.argb(120, st.accentRgb);
         g.fill(x, y, x + w, y + h, bg);
         g.renderOutline(x, y, w, h, border);

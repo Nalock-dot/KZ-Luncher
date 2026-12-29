@@ -10,7 +10,10 @@ use crate::cosmetics::CosmeticsLocker;
 use crate::discord_rpc::DiscordRPC;
 use crate::instances::{fetch_fabric_profile, fetch_quilt_profile, InstanceManager};
 use crate::java_manager::{detect_java_installations, install_temurin_jre};
-use crate::launcher::{merge_version_profiles, prepare_and_spawn_minecraft, ProcessTracker};
+use crate::launcher::{
+    detect_mod_conflicts, fix_mod_conflicts, merge_version_profiles, prepare_and_spawn_minecraft,
+    ProcessTracker,
+};
 use crate::modpacks::{export_instance_mrpack, install_modrinth_modpack, install_mrpack_file};
 use crate::modrinth::{
     check_and_update_mods, get_project_details, install_fps_boost_pack, install_project_to_instance,
@@ -1299,6 +1302,52 @@ impl LauncherApi {
                     ]))
                 }
             }
+            "check_instance_conflicts" => {
+                let instance_id = arg_str(args, 0, "");
+                let gdir = self.instances.instance_game_dir(&instance_id);
+                Ok(Value::Array(detect_mod_conflicts(&gdir)))
+            }
+            "fix_instance_conflicts" => {
+                let instance_id = arg_str(args, 0, "");
+                let gdir = self.instances.instance_game_dir(&instance_id);
+                Ok(fix_mod_conflicts(&gdir))
+            }
+            "get_k4zoku_announcement" => {
+                let repo = self.config.lock().unwrap().settings.github_repo.clone();
+                let url = format!("https://raw.githubusercontent.com/{repo}/main/k4zoku-announcement.json");
+                let remote = crate::http_util::get_json(&url, 5).ok();
+                if let Some(val) = remote.filter(|v| v.is_object()) {
+                    Ok(val)
+                } else {
+                    Ok(json!({
+                        "active": true,
+                        "id": "v2.2-launch",
+                        "badge": "K4ZOKU",
+                        "title": "KZ-Luncher v2.2 — NeoForge/Forge, Éditeur HUD Drag & Drop & Quick Play !",
+                        "link_label": "Rejoindre le Discord",
+                        "link_url": DISCORD_INVITE_URL
+                    }))
+                }
+            }
+            "export_kz_profile" => {
+                let Some(dest) = rfd::FileDialog::new()
+                    .set_file_name("mon-profil.kzprofile")
+                    .add_filter("Profil KZ-Luncher", &["kzprofile"])
+                    .save_file()
+                else {
+                    return Ok(json!({ "cancelled": true }));
+                };
+                self.export_kz_profile_to(&dest)
+            }
+            "import_kz_profile" => {
+                let Some(src) = rfd::FileDialog::new()
+                    .add_filter("Profil KZ-Luncher", &["kzprofile"])
+                    .pick_file()
+                else {
+                    return Ok(json!({ "cancelled": true }));
+                };
+                self.import_kz_profile_from(&src)
+            }
             "stop_game" => {
                 let stopped = self.tracker.stop_game();
                 Ok(json!({ "stopped": stopped }))
@@ -1755,6 +1804,10 @@ impl LauncherApi {
                         }
                     }
                 }
+                "kzprofile" => match self.import_kz_profile_from(&path) {
+                    Ok(_) => imported.push(json!({"kind": "profile", "filename": fname})),
+                    Err(e) => errors.push(format!("{fname} : {e}")),
+                },
                 _ => {
                     errors.push(format!("{fname} : format non pris en charge"));
                 }
@@ -1771,5 +1824,97 @@ impl LauncherApi {
         });
         self.emit("files_dropped", payload.clone());
         payload
+    }
+
+    /// Export settings, cosmetics, profile, and local skins into a portable `.kzprofile` ZIP.
+    pub fn export_kz_profile_to(&self, dest: &Path) -> Result<Value, String> {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+
+        let root_dir = self.config.lock().unwrap().root_dir.clone();
+        let settings = self.config.lock().unwrap().settings.clone();
+        let file = File::create(dest).map_err(|e| e.to_string())?;
+        let mut zf = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        let mut count = 0usize;
+        if let Ok(s) = serde_json::to_string_pretty(&settings) {
+            if zf.start_file("settings.json", opts).is_ok() && zf.write_all(s.as_bytes()).is_ok() {
+                count += 1;
+            }
+        }
+        for rel in ["cosmetics.json", "profile.json", "global_options.txt"] {
+            let p = root_dir.join(rel);
+            if p.is_file() {
+                if let Ok(raw) = fs::read(&p) {
+                    if zf.start_file(rel, opts).is_ok() && zf.write_all(&raw).is_ok() {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        let skins_dir = root_dir.join("skins");
+        if skins_dir.is_dir() {
+            for e in walkdir::WalkDir::new(&skins_dir).into_iter().flatten() {
+                if e.file_type().is_file() {
+                    if let Ok(rel) = e.path().strip_prefix(&root_dir) {
+                        let arc = rel.to_string_lossy().replace('\\', "/");
+                        if let Ok(raw) = fs::read(e.path()) {
+                            if zf.start_file(arc, opts).is_ok() && zf.write_all(&raw).is_ok() {
+                                count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        zf.finish().map_err(|e| e.to_string())?;
+        Ok(json!({ "path": dest.to_string_lossy(), "files": count }))
+    }
+
+    /// Import settings, cosmetics, profile, and local skins from a `.kzprofile` ZIP.
+    pub fn import_kz_profile_from(&self, src: &Path) -> Result<Value, String> {
+        let root_dir = self.config.lock().unwrap().root_dir.clone();
+        let file = File::open(src).map_err(|e| e.to_string())?;
+        let mut zf = ZipArchive::new(file).map_err(|e| format!("Archive .kzprofile invalide : {e}"))?;
+        let mut restored = 0usize;
+
+        for i in 0..zf.len() {
+            let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
+            let name = entry.name().to_string();
+            if name.contains("..") || name.starts_with('/') || name.starts_with('\\') || name.ends_with('/') {
+                continue;
+            }
+            if name == "settings.json" {
+                let mut txt = String::new();
+                if entry.read_to_string(&mut txt).is_ok() {
+                    if let Ok(map) = serde_json::from_str::<Map<String, Value>>(&txt) {
+                        self.config.lock().unwrap().update_settings(&map);
+                        restored += 1;
+                    }
+                }
+            } else if matches!(name.as_str(), "cosmetics.json" | "profile.json" | "global_options.txt")
+                || name.starts_with("skins/")
+            {
+                let target = root_dir.join(&name);
+                if let Some(p) = target.parent() {
+                    let _ = fs::create_dir_all(p);
+                }
+                if let Ok(mut dst) = File::create(&target) {
+                    if std::io::copy(&mut entry, &mut dst).is_ok() {
+                        restored += 1;
+                    }
+                }
+            }
+        }
+
+        // Reload in-memory managers from disk
+        *self.skins.lock().unwrap() = SkinWardrobe::new(&root_dir);
+        *self.cosmetics.lock().unwrap() = CosmeticsLocker::new(&root_dir);
+        *self.profile.lock().unwrap() = UserProfileManager::new(&root_dir);
+        self.sync_companion_all();
+
+        Ok(json!({ "restored": restored }))
     }
 }

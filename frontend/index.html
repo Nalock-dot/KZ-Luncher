@@ -193,6 +193,7 @@
                 <span>Changer de compte</span>
                 <span class="pp-arrow">&#x203A;</span>
               </button>
+              <div id="pp-quick-accounts" class="kz-quick-accounts"></div>
               <button type="button" class="pp-menu-btn" id="btn-pp-copy-id">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                 <span>Copier l'identifiant</span>
@@ -243,6 +244,7 @@
     <main class="main-content">
       <!-- TAB: HOME -->
       <section class="tab-panel active" id="tab-home">
+        <div id="k4zoku-announcement-bar" class="kz-announce-bar hidden"></div>
         <div class="hero-card">
           <div class="hero-grid">
             <div class="hero-left">
@@ -608,6 +610,7 @@
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
                     <span>Mettre à jour tout</span>
                   </button>
+                  <button class="ghost-btn" id="btn-check-conflicts">Conflits</button>
                   <button class="ghost-btn" id="btn-scan-mods">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
                     <span>Scanner sécurité</span>
@@ -1365,6 +1368,17 @@
                 <div class="search-bar-row" style="margin-bottom:0;">
                   <input type="text" id="set-github-repo" class="glass-input" placeholder="ton-pseudo/kz-luncher" />
                   <button class="ghost-btn" id="btn-check-update">Vérifier</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>URL API Cosmétiques K4ZOKU (optionnel — sync multijoueur)</label>
+                <input type="text" id="set-cosmetics-api-url" class="glass-input" placeholder="https://cosmetics.k4zoku.com" />
+              </div>
+              <div class="form-group">
+                <label>Sauvegarde / Migration du profil (.kzprofile)</label>
+                <div class="btn-row">
+                  <button class="ghost-btn" id="btn-export-kz-profile">Exporter .kzprofile</button>
+                  <button class="ghost-btn" id="btn-import-kz-profile">Importer .kzprofile</button>
                 </div>
               </div>
             </div>

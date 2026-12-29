@@ -189,13 +189,16 @@ public final class KzClientScreen extends Screen {
             new ModDef("👁", "Freelook [ALT]", 2, () -> st.modFreelook, () -> st.modFreelook = !st.modFreelook),
             new ModDef("✛", "Crosshair+", 1, () -> st.modCustomCrosshair, () -> st.modCustomCrosshair = !st.modCustomCrosshair),
             new ModDef("◆", "Waypoints [N]", 1, () -> st.hudWaypoints, () -> st.hudWaypoints = !st.hudWaypoints),
+            new ModDef("🧭", "Boussole", 1, () -> st.hudCompass, () -> st.hudCompass = !st.hudCompass),
+            new ModDef("🕒", "Horloge", 1, () -> st.hudClock, () -> st.hudClock = !st.hudClock),
+            new ModDef("★", "Auto-GG", 2, () -> st.modAutoGg, () -> st.modAutoGg = !st.modAutoGg),
             new ModDef("✦", "KZ Watermark", 1, () -> st.hudWatermark, () -> st.hudWatermark = !st.hudWatermark)
         };
 
         int cols = 3;
         int gap = 4;
         int cardW = (cw - gap * (cols - 1)) / cols;
-        int cardH = 23;
+        int cardH = 22;
         int startY = cy + 20;
         int idx = 0;
 
@@ -288,11 +291,12 @@ public final class KzClientScreen extends Screen {
     }
 
     private void buildSoloLiveGrid(int cx, int cy, int cw) {
-        boolean solo = Minecraft.getInstance().getSingleplayerServer() != null;
+        Minecraft mc = Minecraft.getInstance();
+        boolean solo = mc.getSingleplayerServer() != null;
         int cols = 3;
-        int gap = 6;
+        int gap = 5;
         int cardW = (cw - gap * (cols - 1)) / cols;
-        int cardH = 30;
+        int cardH = 26;
 
         Object[][] actions = {
             {"☀", "Mettre le Jour", true, (Runnable) () -> KzLiveSoloActions.setDayTime(1000L, "Heure : Jour !")},
@@ -325,6 +329,58 @@ public final class KzClientScreen extends Screen {
             card.active = solo;
             addRenderableWidget(card);
         }
+
+        // Row 5: Quick Audio Mixer (1-click Mute/Unmute)
+        int mixY = cy + 4 * (cardH + gap) + 6;
+        net.minecraft.sounds.SoundSource[] sources = {
+            net.minecraft.sounds.SoundSource.WEATHER,
+            net.minecraft.sounds.SoundSource.HOSTILE,
+            net.minecraft.sounds.SoundSource.MUSIC,
+            net.minecraft.sounds.SoundSource.AMBIENT
+        };
+        String[] labels = {"Météo", "Hostiles", "Musique", "Ambiance"};
+        int mw = (cw - gap * 3) / 4;
+        for (int i = 0; i < sources.length; i++) {
+            final net.minecraft.sounds.SoundSource src = sources[i];
+            final String lbl = labels[i];
+            double vol = mc.options.getSoundSourceVolume(src);
+            boolean active = vol > 0.01;
+            addRenderableWidget(new KzLunarButton(
+                cx + i * (mw + gap), mixY, mw, 18,
+                (active ? "🔊 " : "🔇 ") + lbl, active,
+                () -> {
+                    mc.options.getSoundSourceOptionInstance(src).set(active ? 0.0 : 1.0);
+                    mc.options.save();
+                    rebuildWidgets();
+                }
+            ));
+        }
+
+        // Row 6: Quick Waypoints Manager
+        int wpY = mixY + 23;
+        KzState st = KzState.INSTANCE;
+        int ww = (cw - gap * 2) / 3;
+        addRenderableWidget(new KzLunarButton(cx, wpY, ww, 18, "+ Poser WP", true, () -> {
+            if (mc.player != null) {
+                int idx = st.waypoints.size() + 1;
+                st.waypoints.add(new KzState.Waypoint("WP #" + idx, mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ()));
+                st.saveToDisk();
+                st.showToast("Waypoint posé : WP #" + idx);
+                rebuildWidgets();
+            }
+        }));
+        addRenderableWidget(new KzLunarButton(cx + ww + gap, wpY, ww, 18, "Effacer dernier (" + st.waypoints.size() + ")", false, () -> {
+            if (!st.waypoints.isEmpty()) {
+                st.waypoints.remove(st.waypoints.size() - 1);
+                st.saveToDisk();
+                rebuildWidgets();
+            }
+        }));
+        addRenderableWidget(new KzLunarButton(cx + (ww + gap) * 2, wpY, ww, 18, "Vider WP", false, () -> {
+            st.waypoints.clear();
+            st.saveToDisk();
+            rebuildWidgets();
+        }));
     }
 
     private void buildThemesGrid(int cx, int cy, int cw, KzState st) {

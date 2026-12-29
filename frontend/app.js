@@ -507,7 +507,72 @@ function renderProfilePopout() {
     badgeAcc.title = acc.account_type === "microsoft" ? "Compte Microsoft Officiel" : "Profil Local";
   }
 
+  const quickBox = document.getElementById("pp-quick-accounts");
+  if (quickBox) {
+    const others = (state.accounts || []).filter((a) => a.id !== acc.id);
+    if (!others.length) {
+      quickBox.innerHTML = "";
+    } else {
+      quickBox.innerHTML = others
+        .slice(0, 4)
+        .map(
+          (a) =>
+            `<button type="button" class="kz-qa-btn" onclick="quickSwitchAccount('${jsArg(a.id)}')">` +
+            `<span class="kz-qa-dot ${a.account_type === "microsoft" ? "ms" : ""}"></span>` +
+            `<span class="kz-qa-name">${escapeHtml(a.username)}</span>` +
+            `</button>`
+        )
+        .join("");
+    }
+  }
+
   applyAvatarVisuals();
+}
+
+window.quickSwitchAccount = async (id) => {
+  await window.selectAccount(id);
+  document.getElementById("profile-popout")?.classList.add("hidden");
+};
+
+async function loadAnnouncementBanner() {
+  const bar = document.getElementById("k4zoku-announcement-bar");
+  if (!bar) return;
+  try {
+    const data = await api().get_k4zoku_announcement();
+    if (!data || !data.active || !data.title) {
+      bar.classList.add("hidden");
+      return;
+    }
+    const dismissed = localStorage.getItem("kz_dismissed_announce");
+    if (data.id && dismissed === data.id) {
+      bar.classList.add("hidden");
+      return;
+    }
+    const linkHtml = data.link_url
+      ? `<button type="button" class="kz-announce-link">${escapeHtml(data.link_label || "Voir plus")}</button>`
+      : "";
+    bar.innerHTML = `
+      <div class="kz-announce-left">
+        <span class="kz-announce-badge">${escapeHtml(data.badge || "K4ZOKU")}</span>
+        <span class="kz-announce-title">${escapeHtml(data.title)}</span>
+      </div>
+      <div class="kz-announce-right">
+        ${linkHtml}
+        <button type="button" class="kz-announce-close" title="Fermer">&#x2715;</button>
+      </div>`;
+    bar.classList.remove("hidden");
+    const linkBtn = bar.querySelector(".kz-announce-link");
+    if (linkBtn) linkBtn.onclick = () => api().open_external_url(data.link_url);
+    const closeBtn = bar.querySelector(".kz-announce-close");
+    if (closeBtn) {
+      closeBtn.onclick = () => {
+        if (data.id) localStorage.setItem("kz_dismissed_announce", data.id);
+        bar.classList.add("hidden");
+      };
+    }
+  } catch {
+    bar.classList.add("hidden");
+  }
 }
 
 function openEditProfileModal() {
@@ -1569,6 +1634,8 @@ function renderSettings() {
   document.getElementById("set-discord-rpc").checked = s.discord_rpc !== false;
   document.getElementById("set-discord-app-id").value = s.discord_app_id || "";
   document.getElementById("set-github-repo").value = s.github_repo || "";
+  const cosApiEl = document.getElementById("set-cosmetics-api-url");
+  if (cosApiEl) cosApiEl.value = s.cosmetics_api_url || "";
   document.getElementById("set-jvm-args").value = s.jvm_args || "";
   document.getElementById("set-java-path").value = s.java_path || "";
   document.getElementById("set-azure-id").value = s.azure_client_id || "";
@@ -3297,6 +3364,28 @@ function setupEvents() {
       alerts.length ? "error" : "success"
     );
   };
+  const conflictsBtn = document.getElementById("btn-check-conflicts");
+  if (conflictsBtn) {
+    conflictsBtn.onclick = async () => {
+      if (!state.managedInstanceId) return;
+      try {
+        const list = await api().check_instance_conflicts(state.managedInstanceId);
+        if (!Array.isArray(list) || !list.length) {
+          showToast("Aucun conflit ni doublon détecté !", "success");
+          return;
+        }
+        const summary = list.map((c) => `• ${c.title}\n  ${c.detail}`).join("\n");
+        if (confirm(`${list.length} conflit(s) détecté(s) :\n\n${summary}\n\nDésactiver automatiquement les fichiers en conflit ?`)) {
+          const res = await api().fix_instance_conflicts(state.managedInstanceId);
+          const count = (res.disabled || []).length;
+          showToast(`${count} mod(s) en conflit désactivé(s) !`, "success");
+          if (typeof refreshInstanceMods === "function") await refreshInstanceMods(state.managedInstanceId);
+        }
+      } catch (err) {
+        showToast(`Erreur conflits : ${err}`, "error");
+      }
+    };
+  }
 
   // Quick Options sliders & save
   document.getElementById("qopt-render").oninput = (e) => (document.getElementById("qopt-render-val").textContent = e.target.value);
@@ -3596,6 +3685,7 @@ function setupEvents() {
       discord_rpc: document.getElementById("set-discord-rpc").checked,
       discord_app_id: document.getElementById("set-discord-app-id").value.trim(),
       github_repo: document.getElementById("set-github-repo").value.trim(),
+      cosmetics_api_url: document.getElementById("set-cosmetics-api-url")?.value.trim() || "",
       jvm_args: document.getElementById("set-jvm-args").value,
       java_path: document.getElementById("set-java-path").value.trim(),
       azure_client_id: document.getElementById("set-azure-id").value.trim(),
@@ -3625,6 +3715,40 @@ function setupEvents() {
   document.getElementById("btn-install-java21").onclick = () => api().install_java(21);
   document.getElementById("btn-install-java17").onclick = () => api().install_java(17);
   document.getElementById("btn-install-java8").onclick = () => api().install_java(8);
+  const expProfBtn = document.getElementById("btn-export-kz-profile");
+  if (expProfBtn) {
+    expProfBtn.onclick = async () => {
+      try {
+        const res = await api().export_kz_profile();
+        if (res && !res.cancelled) {
+          showToast(`Profil exporté (${res.files} fichiers) !`, "success");
+        }
+      } catch (err) {
+        showToast(`Erreur export profil : ${err}`, "error");
+      }
+    };
+  }
+  const impProfBtn = document.getElementById("btn-import-kz-profile");
+  if (impProfBtn) {
+    impProfBtn.onclick = async () => {
+      try {
+        const res = await api().import_kz_profile();
+        if (res && !res.cancelled) {
+          const fresh = await api().get_initial_state();
+          state.settings = fresh.settings;
+          state.skins = fresh.skins || [];
+          state.activeSkin = fresh.active_skin || null;
+          state.cosmetics = fresh.cosmetics || state.cosmetics;
+          state.profile = fresh.profile || state.profile;
+          renderAll();
+          syncCosmeticsTo3D();
+          showToast(`Profil importé (${res.restored} fichiers) !`, "success");
+        }
+      } catch (err) {
+        showToast(`Erreur import profil : ${err}`, "error");
+      }
+    };
+  }
   document.getElementById("btn-check-update").onclick = async () => {
     const repo = document.getElementById("set-github-repo").value.trim();
     if (repo) await api().update_settings({ github_repo: repo });
@@ -3810,6 +3934,7 @@ window.addEventListener("pywebviewready", async () => {
 
   setupEvents();
   renderAll();
+  loadAnnouncementBanner();
   refreshServers();
   loadNews();
   if (initial.auto_launch_instance) {

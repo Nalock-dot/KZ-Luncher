@@ -815,3 +815,65 @@ fn test_auto_backup_restore_and_global_options_sync() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+
+#[test]
+fn test_mod_conflict_detector_and_kzprofile_roundtrip() {
+    use kz_luncher::launcher::{detect_mod_conflicts, fix_mod_conflicts};
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    let tmp = temp_test_dir("conflicts_profile");
+    let sink = Arc::new(|_ev: UiEvent| {});
+    let api = LauncherApi::new(Some(tmp.clone()), String::new(), sink);
+    let gdir = api.instances.instance_game_dir("default-vanilla");
+    let mods = gdir.join("mods");
+    fs::create_dir_all(&mods).unwrap();
+
+    // Create duplicate fabric mod IDs + incompatible OptiFine/Sodium pair
+    let make_jar = |path: &std::path::Path, mod_id: &str| {
+        let f = fs::File::create(path).unwrap();
+        let mut z = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        z.start_file("fabric.mod.json", opts).unwrap();
+        z.write_all(format!(r#"{{"id":"{mod_id}","name":"{mod_id}","version":"1.0"}}"#).as_bytes())
+            .unwrap();
+        z.finish().unwrap();
+    };
+    make_jar(&mods.join("sodium-1.0.jar"), "sodium");
+    make_jar(&mods.join("sodium-2.0.jar"), "sodium");
+    make_jar(&mods.join("OptiFine_1.21.4.jar"), "optifine");
+
+    let conflicts = detect_mod_conflicts(&gdir);
+    assert!(conflicts.iter().any(|c| c["kind"] == "duplicate"));
+    assert!(conflicts.iter().any(|c| c["kind"] == "incompatible"));
+
+    let fixed = fix_mod_conflicts(&gdir);
+    assert!(fixed["disabled"].as_array().unwrap().len() >= 2);
+    assert_eq!(fixed["remaining"].as_u64().unwrap(), 0);
+
+    // Export and import .kzprofile roundtrip
+    let mut m = Map::new();
+    m.insert("theme".into(), json!("crimson"));
+    m.insert("cosmetics_api_url".into(), json!("https://cosmetics.k4zoku.com"));
+    api.config.lock().unwrap().update_settings(&m);
+
+    let prof_zip = tmp.join("backup.kzprofile");
+    let exp = api.export_kz_profile_to(&prof_zip).unwrap();
+    assert!(exp["files"].as_u64().unwrap() >= 1);
+
+    // Mutate theme then restore via import
+    let mut m2 = Map::new();
+    m2.insert("theme".into(), json!("aurora"));
+    api.config.lock().unwrap().update_settings(&m2);
+    let imp = api.import_kz_profile_from(&prof_zip).unwrap();
+    assert!(imp["restored"].as_u64().unwrap() >= 1);
+    assert_eq!(api.config.lock().unwrap().settings.theme, "crimson");
+    assert_eq!(
+        api.config.lock().unwrap().settings.cosmetics_api_url,
+        "https://cosmetics.k4zoku.com"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
