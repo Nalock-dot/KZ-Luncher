@@ -2,18 +2,18 @@
 
 <p align="center">
   <img src="frontend/assets/icon.png" alt="Logo KZ-Luncher" width="96" /><br/>
-  <strong>Un launcher Minecraft natif en Rust, ultra-rapide et open-source, avec son propre mod compagnon en jeu (<code>KZ-Client</code>).</strong><br/>
-  Construit avec <strong>Rust</strong> (<code>tao</code> + <code>wry</code> Edge WebView2), Java 21 &amp; Fabric Loom 1.21.4 — avec compatibilité complète Python.<br/>
-  <a href="https://discord.com/invite/K4ZOKU">Rejoindre le Discord K4ZOKU</a>
+  <strong>Un launcher Minecraft natif 100 % Rust, ultra-rapide et open-source, avec son propre mod compagnon en jeu (<code>KZ-Client</code>).</strong><br/>
+  Construit avec <strong>Rust</strong> (<code>tao</code> + <code>wry</code> Edge WebView2), Java 21 &amp; Fabric Loom 1.21.4.<br/>
+  <a href="https://k4zoku.com/">Site K4ZOKU</a> · <a href="https://discord.com/invite/K4ZOKU">Rejoindre le Discord K4ZOKU</a>
 </p>
 
 ---
 
-## Architecture & Performances (Natif Rust)
+## Architecture & Performances (100 % Natif Rust)
 
-Le cœur desktop de **KZ-Luncher** est entièrement réécrit en **Rust natif** (`rust-launcher/`), embarquant directement l'interface HTML/CSS/JS et le mod compagnon `kz-client-1.21.4.jar` dans un seul binaire optimisé **`KZ-Luncher.exe`** :
-- **Démarrage instantané & empreinte minimale** — Zéro Python et zéro Node.js requis au lancement ; utilise Edge WebView2 natif de Windows (`tao` + `wry` + `rust-embed`).
-- **100 % rétro-compatible** — Lit et partage directement `%APPDATA%\.kz-luncher\` (comptes chiffrés Windows DPAPI, instances, mondes, skins, cosmétiques 3D et profil).
+**KZ-Luncher** est entièrement développé en **Rust natif** (`rust-launcher/`), embarquant directement l'interface HTML/CSS/JS (`frontend/`) et le mod compagnon `kz-client-1.21.4.jar` (`rust-launcher/resources/`) dans un seul exécutable optimisé **`KZ-Luncher.exe`** :
+- **Démarrage instantané & empreinte minimale** — Aucun runtime externe (zéro Python, zéro Node.js) ; utilise Edge WebView2 natif de Windows (`tao` + `wry` + `rust-embed`) avec mode sombre et coins arrondis Windows 11 (DWM).
+- **Sécurité native** — Chiffrement des tokens via Windows DPAPI, validation HTTPS stricte, scanner heuristique de `.jar` et masquage automatique des tokens dans les logs.
 - **Multi-threading natif** — Téléchargements Mojang & Modrinth vérifiés en SHA-1 en parallèle, ping serveur SLP concurrent, édition binaire NBT GZip (`level.dat`) pure Rust et Rich Presence Discord via Named Pipes Windows.
 
 ---
@@ -39,48 +39,42 @@ Déployé et synchronisé automatiquement en temps réel avec le launcher (`conf
 
 ## Démarrage rapide
 
-### 1. Version native Rust (recommandée — la plus rapide)
-Nécessite **Windows 10 / 11** et **Rust** (`cargo`) :
+### Prérequis
+- **Windows 10 / 11** avec **Rust** (`cargo`) pour compiler depuis les sources (ou utiliser directement le pack portable `.zip`).
+
+### Compilation & Lancement
 ```bash
 git clone https://github.com/Nalock-dot/KZ-Luncher.git
 cd KZ-Luncher/rust-launcher
 cargo build --release
 ```
 L'exécutable optimisé est généré dans `rust-launcher/target/release/KZ-Luncher.exe` (avec `WebView2Loader.dll` copié automatiquement à côté).
-Double-cliquez ensuite sur **`Lancer KZ-Luncher.bat`** (qui lance automatiquement la version Rust si compilée).
-
-### 2. Version Python (alternative)
-```bash
-pip install -r requirements.txt
-python main.py
-```
+Double-cliquez ensuite sur **`Lancer KZ-Luncher.bat`**, ou générez un pack portable avec **`build_portable.ps1`**.
 
 ### Lancer les tests automatisés
 ```bash
-# Tests natifs Rust (tous les modules + contrat complet frontend/API)
-cd rust-launcher && cargo test
-
-# Tests Python de référence
-python -m pytest tests -v
+cd rust-launcher
+cargo test
 ```
 
 ### Recompiler le mod compagnon `KZ-Client` (Fabric 1.21.4)
 ```bash
 cd companion-mod
 ./gradlew build
-# Puis copier build/libs/kz-client-2.0.0.jar vers backend/resources/kz-client-1.21.4.jar
+# Puis copier build/libs/kz-client-2.0.0.jar vers rust-launcher/resources/kz-client-1.21.4.jar
 ```
 
 ---
 
 ## Communauté
 
-Rejoignez le serveur Discord **K4ZOKU** : https://discord.com/invite/K4ZOKU
+- Site web : https://k4zoku.com/
+- Discord **K4ZOKU** : https://discord.com/invite/K4ZOKU
 
 ## Avertissement & Conformité
 
 - **Fichiers officiels uniquement** : KZ-Luncher **n'inclut ni ne redistribue** aucun binaire, asset ou fichier protégé de Minecraft. Tous les fichiers du jeu sont téléchargés directement depuis les serveurs officiels de Mojang (`piston-meta.mojang.com` / `resources.download.minecraft.net`).
-- **Compte & vérification de licence** : La connexion officielle Microsoft OAuth2 (configurable via un Azure App Client ID validé par Mojang dans *Paramètres*) vérifie la possession de Minecraft Java Edition via l'API Mojang. Le mode profil local/hors-ligne est destiné au développement, aux tests ou au jeu solo.
+- **Compte & vérification de licence** : La connexion officielle Microsoft OAuth2 (via l'application enregistrée `KZ-Luncher` ou un Azure Client ID personnalisé dans *Paramètres*) vérifie la possession de Minecraft Java Edition via l'API Mojang. Le mode profil local/hors-ligne est destiné au développement, aux tests ou au jeu solo.
 - **Projet indépendant** : KZ-Luncher est un projet open-source indépendant créé pour le plaisir et n'est ni affilié, ni approuvé, ni associé à Mojang AB ou Microsoft Corporation.
 
 ## Licence

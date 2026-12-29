@@ -83,7 +83,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../frontend/app.js");
     println!("cargo:rerun-if-changed=../frontend/styles.css");
     println!("cargo:rerun-if-changed=../frontend/skin3d.js");
-    println!("cargo:rerun-if-changed=../backend/resources/kz-client-1.21.4.jar");
+    println!("cargo:rerun-if-changed=resources/kz-client-1.21.4.jar");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os != "windows" {

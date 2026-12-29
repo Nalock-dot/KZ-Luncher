@@ -13,7 +13,7 @@ pub const DEPLOYED_JAR_NAME: &str = "kz-client-2.0.0+1.21.4.jar";
 
 /// Bundled Fabric 1.21.4 companion mod compiled directly into KZ-Luncher.exe!
 pub const BUNDLED_COMPANION_JAR_BYTES: &[u8] =
-    include_bytes!("../../backend/resources/kz-client-1.21.4.jar");
+    include_bytes!("../resources/kz-client-1.21.4.jar");
 
 fn theme_palette(theme_key: &str) -> (&'static str, &'static str, &'static str, &'static str) {
     match theme_key {

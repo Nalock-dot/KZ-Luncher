@@ -578,7 +578,19 @@ fn test_launch_command_profiles_crash_news_ping_and_updater() {
 fn test_rust_api_covers_100_percent_of_frontend_calls() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let app_js = fs::read_to_string(manifest_dir.join("../frontend/app.js")).unwrap();
+    let index_html = fs::read_to_string(manifest_dir.join("../frontend/index.html")).unwrap();
     let api_rs = fs::read_to_string(manifest_dir.join("src/api.rs")).unwrap();
+
+    // Verify every getElementById(...) in app.js exists in index.html
+    let html_id_re = Regex::new(r#"id="([^"]+)""#).unwrap();
+    let js_id_re = Regex::new(r#"getElementById\("([^"]+)"\)"#).unwrap();
+    let html_ids: HashSet<String> = html_id_re.captures_iter(&index_html).map(|c| c[1].to_string()).collect();
+    let missing_ids: Vec<String> = js_id_re
+        .captures_iter(&app_js)
+        .map(|c| c[1].to_string())
+        .filter(|id| !html_ids.contains(id))
+        .collect();
+    assert!(missing_ids.is_empty(), "Missing HTML IDs referenced in app.js: {missing_ids:?}");
 
     let call_re = Regex::new(r"api\(\)\.([a-zA-Z0-9_]+)\(").unwrap();
     let js_calls: HashSet<String> = call_re
