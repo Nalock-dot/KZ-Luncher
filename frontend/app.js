@@ -510,6 +510,7 @@ function stopPlayTimer() {
 
 /* ==================== RENDERING ==================== */
 function renderAll() {
+  populateInstanceDetailHeader(state.instances.find((i) => i.id === state.managedInstanceId));
   applyTheme(state.settings.theme || "aurora", false);
   applyFluidMode(state.settings.performance_mode, false);
   renderSidebarAccount();
@@ -1943,8 +1944,42 @@ function updateDetailTurboState() {
   if (txt) txt.textContent = engaged ? "KZ Turbo · Actif" : "KZ Turbo";
 }
 
+/** Minecraft version KZ-Client is built for (COMPANION_MC_VERSION in companion.rs). */
+const KZ_CLIENT_MC = "1.21.4";
+
+/** Why KZ-Client cannot run with this choice, or "" when it can. */
+function kzClientIssue(loader, version) {
+  if (state.settings.companion_mod === false) {
+    return "Désactivé pour toutes les instances dans Paramètres › Fenêtre & Client en jeu.";
+  }
+  if ((loader === "fabric" || loader === "quilt") && version === KZ_CLIENT_MC) return "";
+  const names = { vanilla: "Vanilla", fabric: "Fabric", quilt: "Quilt", neoforge: "NeoForge", forge: "Forge" };
+  return `Incompatible avec ${names[loader] || loader} ${version} : KZ-Client marche seulement avec Fabric ou Quilt en ${KZ_CLIENT_MC}.`;
+}
+
+/** Update a KZ-Client switch and its text. `prefix` is "detail" or "new-inst". */
+function renderKzClientSwitch(prefix, loader, version, wanted) {
+  const issue = kzClientIssue(loader, version);
+  const box = document.getElementById(`${prefix}-kz`);
+  box.checked = wanted && !issue;
+  box.disabled = Boolean(issue);
+  const note = document.getElementById(`${prefix}-kz-note`);
+  note.textContent = issue || "HUD, menus aux couleurs du thème et cosmétiques en jeu. S'applique au prochain lancement.";
+  note.classList.toggle("is-blocked", Boolean(issue));
+}
+
+function refreshNewInstanceKzClient() {
+  renderKzClientSwitch(
+    "new-inst",
+    document.getElementById("new-inst-loader").value,
+    document.getElementById("new-inst-version").value,
+    state.newInstKzClient !== false
+  );
+}
+
 function populateInstanceDetailHeader(inst) {
   if (!inst) return;
+  renderKzClientSwitch("detail", inst.loader, inst.mc_version, inst.kz_client !== false);
   const activeId = state.settings.active_instance_id;
   document.getElementById("detail-inst-cover").innerHTML = renderInstanceCoverHtml(inst, true);
   document.getElementById("detail-inst-name").textContent = inst.name;
@@ -2133,6 +2168,7 @@ window.toggleMod = async (instanceId, filename) => {
   refreshInstanceOverview(instanceId);
   state.instances = await api().list_instances();
   renderHome();
+  populateInstanceDetailHeader(state.instances.find((i) => i.id === instanceId));
 };
 
 window.deleteMod = async (instanceId, filename) => {
@@ -3025,6 +3061,7 @@ async function loadMcVersionsForModal(includeSnapshots = false) {
   select.innerHTML = state.mcVersions
     .map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.id)}${v.type === "snapshot" ? " (Snapshot)" : ""}</option>`)
     .join("");
+  refreshNewInstanceKzClient();
 }
 
 /* ==================== EVENT WIRING ==================== */
@@ -3256,6 +3293,7 @@ function setupEvents() {
   document.getElementById("btn-import-mrpack").onclick = () => api().import_mrpack_dialog();
   document.getElementById("btn-new-instance").onclick = async () => {
     state.selectedIcon = "cube";
+    state.newInstKzClient = true;
     renderIconPicker("new-inst-icons", state.selectedIcon, (key) => {
       state.selectedIcon = key;
     });
@@ -3263,6 +3301,22 @@ function setupEvents() {
     await loadMcVersionsForModal(document.getElementById("new-inst-snapshots").checked);
   };
   document.getElementById("new-inst-snapshots").onchange = (e) => loadMcVersionsForModal(e.target.checked);
+  document.getElementById("new-inst-version").onchange = refreshNewInstanceKzClient;
+  document.getElementById("new-inst-loader").onchange = refreshNewInstanceKzClient;
+  document.getElementById("new-inst-kz").onchange = (e) => {
+    state.newInstKzClient = e.target.checked;
+  };
+  document.getElementById("detail-kz").onchange = async (e) => {
+    const id = state.managedInstanceId;
+    const enabled = e.target.checked;
+    try {
+      state.instances = await api().update_instance(id, { kz_client: enabled });
+      showToast(enabled ? "KZ-Client activé pour cette instance" : "KZ-Client désactivé pour cette instance", "success");
+    } catch (err) {
+      showToast(`${err.message || err}`, "error");
+    }
+    refreshInstanceDetail(id);
+  };
   document.querySelectorAll("#new-inst-accents .accent-dot").forEach((dot) => {
     dot.onclick = () => {
       document.querySelectorAll("#new-inst-accents .accent-dot").forEach((d) => d.classList.remove("active"));
@@ -3275,7 +3329,9 @@ function setupEvents() {
     const version = document.getElementById("new-inst-version").value;
     const loader = document.getElementById("new-inst-loader").value;
     try {
-      const created = await api().create_instance(name, version, loader, state.selectedIcon, state.selectedAccent);
+      const created = await api().create_instance(
+        name, version, loader, state.selectedIcon, state.selectedAccent, state.newInstKzClient !== false
+      );
       state.instances = await api().list_instances();
       state.settings.active_instance_id = created.id;
       document.getElementById("modal-new-instance").classList.add("hidden");

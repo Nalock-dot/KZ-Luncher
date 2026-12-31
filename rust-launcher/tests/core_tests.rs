@@ -368,6 +368,64 @@ fn test_companion_mod_embed_sync_and_live_queue() {
 }
 
 #[test]
+fn test_kz_client_choice_is_kept_per_instance() {
+    let tmp = temp_test_dir("kzchoice");
+    let api = LauncherApi::new(Some(tmp.clone()), String::new(), Arc::new(|_ev: UiEvent| {}));
+    let add = |id: &str, version: &str| {
+        let inst = GameInstance {
+            id: id.to_string(),
+            loader: "fabric".to_string(),
+            loader_version: "0.16.9".to_string(),
+            mc_version: version.to_string(),
+            ..GameInstance::default()
+        };
+        api.instances.save_instance(&inst).unwrap();
+    };
+    add("un", "1.21.4");
+    add("deux", "1.21.4");
+    let dir = |id: &str| api.instances.instance_game_dir(id);
+    let choice = |id: &str| api.instances.get_instance(id).unwrap().kz_client;
+    let set = |id: &str, on: bool| {
+        api.dispatch("update_instance", &[json!(id), json!({"kz_client": on})]).unwrap();
+    };
+
+    // An instance saved before this choice existed keeps KZ-Client.
+    fs::write(dir("deux").join("instance.json"), r#"{"name":"Deux","mc_version":"1.21.4","loader":"fabric"}"#).unwrap();
+    assert!(choice("deux"));
+
+    set("un", true);
+    set("deux", true);
+    assert!(is_companion_installed(&dir("un")) && is_companion_installed(&dir("deux")));
+    set("un", false);
+    assert!(!is_companion_installed(&dir("un")) && is_companion_installed(&dir("deux")));
+    let copy = api.instances.duplicate_instance("un").unwrap();
+    assert_eq!(copy["kz_client"], false);
+
+    // The mod list and the switch are the same choice.
+    let jar = kz_luncher::companion::DEPLOYED_JAR_NAME;
+    assert!(api.instances.toggle_mod("un", &format!("{jar}.disabled")));
+    assert!(choice("un"));
+    assert!(api.instances.toggle_mod("un", jar));
+    assert!(!choice("un"));
+    assert!(api.instances.delete_mod("deux", jar));
+    assert!(!choice("deux"));
+
+    // Leaving 1.21.4 puts the mod aside, coming back restores it.
+    set("deux", true);
+    let note = ensure_companion_mod(&dir("deux"), "fabric", "1.21.8", true).unwrap();
+    assert!(note.contains("1.21.8"), "{note}");
+    assert!(!is_companion_installed(&dir("deux")));
+    ensure_companion_mod(&dir("deux"), "fabric", "1.21.4", true);
+    assert!(is_companion_installed(&dir("deux")));
+
+    let created = api
+        .dispatch("create_instance", &[json!("Sans"), json!("1.21.4"), json!("vanilla"), json!("cube"), json!("#fff"), json!(false)])
+        .unwrap();
+    assert!(!choice(created["id"].as_str().unwrap()));
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn test_skins_cosmetics_profile_auth_and_mrpack() {
     let tmp = temp_test_dir("suite");
 
@@ -629,7 +687,7 @@ fn test_rust_api_covers_100_percent_of_frontend_calls() {
     let sink = Arc::new(|_ev: UiEvent| {});
     let api = LauncherApi::new(Some(tmp.clone()), String::new(), sink);
     let init = api.dispatch("get_initial_state", &[]).unwrap();
-    assert_eq!(init["app_version"], "2.3.1");
+    assert_eq!(init["app_version"], "2.3.2");
     assert_eq!(init["settings"]["theme"], "aurora");
 
     let mona = api.dispatch("redeem_secret_code", &[json!("mona")]).unwrap();

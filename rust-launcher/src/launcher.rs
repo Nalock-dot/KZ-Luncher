@@ -1,6 +1,6 @@
 //! Minecraft process builder, natives extractor, quick-join support, and game lifecycle manager.
 
-use crate::companion::{ensure_companion_mod, sync_companion_state};
+use crate::companion::{ensure_companion_mod, is_companion_file, sync_companion_state};
 use crate::config::{AccountProfile, ConfigManager};
 use crate::cosmetics::CosmeticsLocker;
 use crate::crash_analyzer::analyze_crash;
@@ -550,6 +550,10 @@ pub fn preflight_fabric_dependencies(
         if name.contains("fabric-api") || name.contains("qfapi") || name.contains("qsl") {
             installed_ids.insert("fabric-api".to_string());
         }
+        // KZ-Client starts without Fabric API, but Minecraft then does not find its textures.
+        if is_companion_file(&name) {
+            needs_fabric_api = true;
+        }
         let Ok(file) = File::open(&p) else { continue };
         let Ok(mut zf) = ZipArchive::new(file) else { continue };
         let Ok(mut f) = zf.by_name("fabric.mod.json") else { continue };
@@ -853,6 +857,16 @@ pub fn prepare_and_spawn_minecraft(
         sync_global_options_to_instance(&config.root_dir, &game_dir);
         log_cb("[KZ Options] Options globales synchronisées vers l'instance.".to_string());
     }
+    // Before the dependency check, which has to see KZ-Client.
+    let companion_enabled = config.settings.companion_mod && instance.kz_client;
+    if let Some(comp_note) = ensure_companion_mod(
+        &game_dir,
+        &instance.loader,
+        &instance.mc_version,
+        companion_enabled,
+    ) {
+        log_cb(format!("[KZ Client] {comp_note}"));
+    }
     for pre_note in preflight_fabric_dependencies(&game_dir, &instance.mc_version, &instance.loader) {
         log_cb(format!("[KZ Pre-Flight] {pre_note}"));
     }
@@ -864,15 +878,8 @@ pub fn prepare_and_spawn_minecraft(
     for fix_note in ensure_stream_compatible_config(&game_dir) {
         log_cb(format!("[KZ Stream-Fix] {fix_note}"));
     }
-    if let Some(comp_note) = ensure_companion_mod(
-        &game_dir,
-        &instance.loader,
-        &instance.mc_version,
-        config.settings.companion_mod,
-    ) {
-        log_cb(format!("[KZ Client] {comp_note}"));
-    }
-    if config.settings.companion_mod && (instance.loader == "fabric" || instance.loader == "quilt") {
+
+    if companion_enabled && (instance.loader == "fabric" || instance.loader == "quilt") {
         sync_companion_state(&game_dir, config, cosmetics, profile);
     }
 

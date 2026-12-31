@@ -2,7 +2,7 @@
 
 use crate::auth;
 use crate::companion::{
-    is_companion_installed, queue_live_world_commands, read_companion_cosmetics_back,
+    ensure_companion_mod, is_companion_installed, queue_live_world_commands, read_companion_cosmetics_back,
     sync_companion_state,
 };
 use crate::config::{get_system_info, jvm_presets, ConfigManager, LauncherSettings, SavedServer};
@@ -237,7 +237,7 @@ impl LauncherApi {
         let cos = self.cosmetics.lock().unwrap().clone();
         let prof = self.profile.lock().unwrap().clone();
         for inst in self.instances.all_instances_raw() {
-            if inst.loader == "fabric" || inst.loader == "quilt" {
+            if inst.kz_client && (inst.loader == "fabric" || inst.loader == "quilt") {
                 let gdir = self.instances.instance_game_dir(&inst.id);
                 if gdir.exists() {
                     sync_companion_state(&gdir, &cfg, &cos, &prof);
@@ -527,6 +527,7 @@ impl LauncherApi {
                 let loader = arg_str(args, 2, "vanilla");
                 let icon = arg_str(args, 3, "aurora");
                 let accent = arg_str(args, 4, "#22c55e");
+                let kz_client = args.get(5).and_then(|v| v.as_bool()).unwrap_or(true);
                 let created = self.instances.create_instance(
                     &name,
                     &mc_version,
@@ -538,6 +539,11 @@ impl LauncherApi {
                     "",
                 )?;
                 if let Some(id) = created.get("id").and_then(|v| v.as_str()) {
+                    if !kz_client {
+                        let mut choice = Map::new();
+                        choice.insert("kz_client".into(), Value::Bool(false));
+                        self.instances.update_instance(id, &choice)?;
+                    }
                     let mut m = Map::new();
                     m.insert("active_instance_id".into(), Value::from(id));
                     self.config.lock().unwrap().update_settings(&m);
@@ -548,6 +554,15 @@ impl LauncherApi {
                 let instance_id = arg_str(args, 0, "");
                 let updates = arg_map(args, 1);
                 self.instances.update_instance(&instance_id, &updates)?;
+                if updates.contains_key("kz_client") {
+                    // Show the change in the mod list now; launching applies it again anyway.
+                    if let Some(inst) = self.instances.get_instance(&instance_id) {
+                        let enabled = inst.kz_client && self.config.lock().unwrap().settings.companion_mod;
+                        let gdir = self.instances.instance_game_dir(&inst.id);
+                        ensure_companion_mod(&gdir, &inst.loader, &inst.mc_version, enabled);
+                    }
+                    self.sync_companion_all();
+                }
                 Ok(Value::Array(self.instances.list_instances()))
             }
             "set_instance_icon_dialog" => {

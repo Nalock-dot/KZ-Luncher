@@ -11,6 +11,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEPLOYED_JAR_NAME: &str = "kz-client-2.0.0+1.21.4.jar";
 
+/// Only Minecraft version the bundled mod is built for (KZ_CLIENT_MC in app.js).
+pub const COMPANION_MC_VERSION: &str = "1.21.4";
+
+/// True for the KZ-Client jar in a `mods` folder, enabled or not.
+pub fn is_companion_file(filename: &str) -> bool {
+    filename.starts_with("kz-client")
+        && filename.strip_suffix(".disabled").unwrap_or(filename).ends_with(".jar")
+}
+
 /// Bundled Fabric 1.21.4 companion mod compiled directly into KZ-Luncher.exe!
 pub const BUNDLED_COMPANION_JAR_BYTES: &[u8] =
     include_bytes!("../resources/kz-client-1.21.4.jar");
@@ -57,6 +66,8 @@ pub fn is_companion_installed(instance_dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Make the `mods` folder match the player's choice. KZ-Client is also put aside when the instance
+/// moved to a Minecraft version it was not built for.
 pub fn ensure_companion_mod(
     instance_dir: &Path,
     loader: &str,
@@ -69,7 +80,8 @@ pub fn ensure_companion_mod(
     let mods_dir = instance_dir.join("mods");
     let _ = fs::create_dir_all(&mods_dir);
 
-    if !enabled {
+    let supported = mc_version == COMPANION_MC_VERSION;
+    if !enabled || !supported {
         let mut disabled_any = false;
         if let Ok(rd) = fs::read_dir(&mods_dir) {
             for e in rd.flatten() {
@@ -77,23 +89,26 @@ pub fn ensure_companion_mod(
                 let n = e.file_name().to_string_lossy().to_string();
                 if p.is_file() && n.starts_with("kz-client") && n.ends_with(".jar") {
                     let target = mods_dir.join(format!("{n}.disabled"));
-                    if target.exists() {
-                        let _ = fs::remove_file(&p);
+                    disabled_any |= if target.exists() {
+                        fs::remove_file(&p).is_ok()
                     } else {
-                        let _ = fs::rename(&p, &target);
-                    }
-                    disabled_any = true;
+                        fs::rename(&p, &target).is_ok()
+                    };
                 }
             }
         }
-        return if disabled_any {
+        return if enabled {
+            Some(format!(
+                "KZ-Client n'est pas disponible pour Minecraft {mc_version} ({COMPANION_MC_VERSION} seulement)"
+            ))
+        } else if disabled_any {
             Some("Mod compagnon KZ-Client désactivé".to_string())
         } else {
             None
         };
     }
 
-    if mc_version != "1.21.4" || BUNDLED_COMPANION_JAR_BYTES.is_empty() {
+    if BUNDLED_COMPANION_JAR_BYTES.is_empty() {
         return None;
     }
 

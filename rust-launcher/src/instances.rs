@@ -1,5 +1,6 @@
 //! Multi-instance management, Fabric & Quilt loader integration, mods, worlds, packs & screenshots.
 
+use crate::companion::is_companion_file;
 use crate::http_util::get_json;
 use crate::nbt::{is_world_locked, read_world_cheats, write_world_cheats};
 use crate::optimizer::merge_minecraft_options;
@@ -51,6 +52,8 @@ pub struct GameInstance {
     pub modpack_source: String,
     pub pinned: bool,
     pub group: String,
+    /// Player's choice for the KZ-Client companion mod in this instance.
+    pub kz_client: bool,
 }
 
 impl Default for GameInstance {
@@ -69,6 +72,7 @@ impl Default for GameInstance {
             modpack_source: String::new(),
             pinned: false,
             group: String::new(),
+            kz_client: true,
         }
     }
 }
@@ -539,6 +543,7 @@ impl InstanceManager {
             modpack_source: modpack_source.to_string(),
             pinned: false,
             group: String::new(),
+            kz_client: true,
         };
         self.save_instance(&inst)?;
         let mut val = serde_json::to_value(&inst).unwrap_or_else(|_| json!({}));
@@ -574,6 +579,9 @@ impl InstanceManager {
         }
         if let Some(v) = updates.get("group").and_then(|v| v.as_str()) {
             inst.group = v.trim().chars().take(24).collect();
+        }
+        if let Some(v) = updates.get("kz_client").and_then(|v| v.as_bool()) {
+            inst.kz_client = v;
         }
         let mut loader_or_ver_changed = false;
         if let Some(v) = updates.get("mc_version").and_then(|v| v.as_str()) {
@@ -849,6 +857,7 @@ impl InstanceManager {
             modpack_source: src.modpack_source,
             pinned: false,
             group: src.group,
+            kz_client: src.kz_client,
         };
         self.save_instance(&cloned)?;
         Ok(serde_json::to_value(&cloned).unwrap_or_else(|_| json!({})))
@@ -916,12 +925,24 @@ impl InstanceManager {
         if !src.exists() {
             return false;
         }
-        let dst = if let Some(stripped) = filename.strip_suffix(".disabled") {
-            mods_dir.join(stripped)
+        let (dst, enabled) = if let Some(stripped) = filename.strip_suffix(".disabled") {
+            (mods_dir.join(stripped), true)
         } else {
-            mods_dir.join(format!("{filename}.disabled"))
+            (mods_dir.join(format!("{filename}.disabled")), false)
         };
-        fs::rename(src, dst).is_ok()
+        let done = fs::rename(src, dst).is_ok();
+        if done && is_companion_file(filename) {
+            self.remember_kz_client(instance_id, enabled);
+        }
+        done
+    }
+
+    /// KZ-Client is put back at launch, so changing it from the mod list must change the choice.
+    fn remember_kz_client(&self, instance_id: &str, enabled: bool) {
+        if let Some(mut inst) = self.get_instance(instance_id) {
+            inst.kz_client = enabled;
+            let _ = self.save_instance(&inst);
+        }
     }
 
     pub fn delete_mod(&self, instance_id: &str, filename: &str) -> bool {
@@ -929,7 +950,11 @@ impl InstanceManager {
             return false;
         }
         let target = self.instance_game_dir(instance_id).join("mods").join(filename);
-        target.exists() && fs::remove_file(target).is_ok()
+        let done = target.exists() && fs::remove_file(target).is_ok();
+        if done && is_companion_file(filename) {
+            self.remember_kz_client(instance_id, false);
+        }
+        done
     }
 
     pub fn scan_instance_mods(&self, instance_id: &str) -> Vec<JarScanResult> {

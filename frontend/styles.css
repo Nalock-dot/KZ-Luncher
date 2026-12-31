@@ -2234,6 +2234,22 @@ button:focus-visible {
   transition: background 0.15s;
   flex-shrink: 0;
 }
+.switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.kz-client-row {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-chrome);
+}
+#instance-detail-view > .kz-client-row {
+  margin-bottom: 14px;
+}
+.kz-client-row .muted.is-blocked {
+  color: #fbbf24;
+}
 .switch::after {
   content: "";
   position: absolute;
