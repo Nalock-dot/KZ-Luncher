@@ -16,7 +16,7 @@ $Dll = Join-Path $RelDir "WebView2Loader.dll"
 $DistDir = Join-Path $Root "dist"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
-$ZipPath = Join-Path $DistDir "KZ-Luncher-v2.3.3-Windows-x64-Portable.zip"
+$ZipPath = Join-Path $DistDir "KZ-Luncher-v2.3.4-Windows-x64-Portable.zip"
 if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
 
 Write-Host "[2/2] Création du pack portable : $ZipPath" -ForegroundColor Cyan

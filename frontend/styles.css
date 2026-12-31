@@ -3319,8 +3319,8 @@ input[type="range"] {
 }
 .cf-active-pill {
   position: absolute;
-  top: 8px;
-  left: 8px;
+  top: 12px;
+  left: 42px;
   z-index: 2;
   padding: 2px 7px;
   border-radius: 5px;

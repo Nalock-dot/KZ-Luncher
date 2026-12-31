@@ -1,6 +1,7 @@
 //! Multi-instance management, Fabric & Quilt loader integration, mods, worlds, packs & screenshots.
 
 use crate::companion::is_companion_file;
+use crate::config::get_system_info;
 use crate::http_util::get_json;
 use crate::nbt::{is_world_locked, read_world_cheats, write_world_cheats};
 use crate::optimizer::merge_minecraft_options;
@@ -24,6 +25,8 @@ use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+const MAX_NAME_CHARS: usize = 64;
+const MIN_RAM_MB: u64 = 1024;
 const MAX_ICON_BYTES: u64 = 16 * 1024 * 1024;
 const MIN_WORLD_BUDGET_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
@@ -537,7 +540,7 @@ impl InstanceManager {
             name: if name.trim().is_empty() {
                 candidate
             } else {
-                name.trim().to_string()
+                name.trim().chars().take(MAX_NAME_CHARS).collect()
             },
             mc_version: mc_version.to_string(),
             loader: loader.to_string(),
@@ -570,10 +573,21 @@ impl InstanceManager {
             return Err(format!("Instance introuvable : {instance_id}"));
         };
         if let Some(v) = updates.get("name").and_then(|v| v.as_str()) {
-            inst.name = v.to_string();
+            let clean = v.trim();
+            if clean.is_empty() {
+                return Err("Donne un nom à l'instance.".to_string());
+            }
+            inst.name = clean.chars().take(MAX_NAME_CHARS).collect();
         }
-        if let Some(v) = updates.get("ram_mb").and_then(|v| v.as_u64()) {
-            inst.ram_mb = v as u32;
+        // A value saved by an older version does not block the other changes.
+        if let Some(v) = updates.get("ram_mb").filter(|v| v.as_u64() != Some(inst.ram_mb.into())) {
+            let max = get_system_info().max_alloc_mb;
+            inst.ram_mb = v
+                .as_u64()
+                .filter(|mb| *mb == 0 || (MIN_RAM_MB..=max).contains(mb))
+                .ok_or_else(|| {
+                    format!("Mémoire impossible : mets 0 (réglage global) ou entre {MIN_RAM_MB} et {max} MB.")
+                })? as u32;
         }
         if let Some(v) = updates.get("accent").and_then(|v| v.as_str()) {
             inst.accent = v.to_string();

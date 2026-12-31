@@ -433,7 +433,7 @@ fn test_skins_cosmetics_profile_auth_and_mrpack() {
     assert_eq!(offline_uuid("Notch"), offline_uuid("Notch"));
     assert_eq!(offline_uuid("Notch").len(), 32);
     let mut cfg = ConfigManager::new(Some(tmp.clone()));
-    let acc = add_offline_account(&mut cfg, "K4ZOKUPlayer");
+    let acc = add_offline_account(&mut cfg, "K4ZOKUPlayer").unwrap();
     assert_eq!(acc.username, "K4ZOKUPlayer");
     assert!(remove_account(&mut cfg, &acc.id));
 
@@ -687,7 +687,7 @@ fn test_rust_api_covers_100_percent_of_frontend_calls() {
     let sink = Arc::new(|_ev: UiEvent| {});
     let api = LauncherApi::new(Some(tmp.clone()), String::new(), sink);
     let init = api.dispatch("get_initial_state", &[]).unwrap();
-    assert_eq!(init["app_version"], "2.3.3");
+    assert_eq!(init["app_version"], "2.3.4");
     assert_eq!(init["settings"]["theme"], "aurora");
 
     let mona = api.dispatch("redeem_secret_code", &[json!("mona")]).unwrap();
@@ -948,7 +948,7 @@ fn damaged_copies(dir: &std::path::Path) -> Vec<String> {
 fn test_damaged_config_is_kept_and_restored_from_backup() {
     let tmp = temp_test_dir("damaged_config");
     let mut cfg = ConfigManager::new(Some(tmp.clone()));
-    kz_luncher::auth::add_offline_account(&mut cfg, "TestPlayer");
+    kz_luncher::auth::add_offline_account(&mut cfg, "TestPlayer").unwrap();
 
     fs::write(cfg.config_file(), "{ \"settings\": ").unwrap();
     let reloaded = ConfigManager::new(Some(tmp.clone()));

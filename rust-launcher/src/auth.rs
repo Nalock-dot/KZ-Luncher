@@ -32,18 +32,24 @@ pub fn offline_uuid(username: &str) -> String {
     hex::encode(bytes)
 }
 
-pub fn add_offline_account(config: &mut ConfigManager, username: &str) -> AccountProfile {
-    let clean: String = username.trim().chars().take(16).collect();
-    let clean = if clean.is_empty() {
-        "Steve".to_string()
-    } else {
-        clean
-    };
+/// Minecraft names: 3 to 16 letters without accents, digits or `_`. Servers refuse the others.
+pub fn is_valid_username(name: &str) -> bool {
+    (3..=16).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+pub fn add_offline_account(
+    config: &mut ConfigManager,
+    username: &str,
+) -> Result<AccountProfile, String> {
+    let clean = username.trim().to_string();
+    if !is_valid_username(&clean) {
+        return Err("Pseudo invalide : 3 à 16 caractères, lettres sans accent, chiffres ou _.".to_string());
+    }
     let acc_id = format!("offline-{}", clean.to_ascii_lowercase());
     if let Some(existing) = config.accounts.iter().find(|a| a.id == acc_id).cloned() {
         config.settings.active_account_id = existing.id.clone();
         config.save();
-        return existing;
+        return Ok(existing);
     }
 
     let profile = AccountProfile {
@@ -58,7 +64,7 @@ pub fn add_offline_account(config: &mut ConfigManager, username: &str) -> Accoun
     config.accounts.push(profile.clone());
     config.settings.active_account_id = acc_id;
     config.save();
-    profile
+    Ok(profile)
 }
 
 pub fn remove_account(config: &mut ConfigManager, account_id: &str) -> bool {

@@ -1611,7 +1611,7 @@ dependencies = [
 
 [[package]]
 name = "kz-luncher"
-version = "2.3.3"
+version = "2.3.4"
 dependencies = [
  "base64",
  "chrono",

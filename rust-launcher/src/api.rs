@@ -1236,7 +1236,7 @@ impl LauncherApi {
             "add_offline_account" => {
                 let username = arg_str(args, 0, "Steve");
                 let mut cfg = self.config.lock().unwrap();
-                let acc = auth::add_offline_account(&mut cfg, &username);
+                let acc = auth::add_offline_account(&mut cfg, &username)?;
                 Ok(json!({
                     "active_account": public_account(acc),
                     "accounts": public_account(&cfg.accounts),
@@ -1410,14 +1410,8 @@ impl LauncherApi {
                 if let Some(val) = remote.filter(|v| v.is_object()) {
                     Ok(val)
                 } else {
-                    Ok(json!({
-                        "active": true,
-                        "id": "v2.2-launch",
-                        "badge": "K4ZOKU",
-                        "title": "KZ-Luncher v2.2 — NeoForge/Forge, Éditeur HUD Drag & Drop & Quick Play !",
-                        "link_label": "Rejoindre le Discord",
-                        "link_url": DISCORD_INVITE_URL
-                    }))
+                    // Offline: an announcement written in the program would end up out of date.
+                    Ok(json!({ "active": false }))
                 }
             }
             "export_kz_profile" => {

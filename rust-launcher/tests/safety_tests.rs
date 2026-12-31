@@ -169,3 +169,40 @@ fn stopping_the_game_ends_the_processes_it_started() {
     std::io::copy(&mut stdout, &mut std::io::sink()).unwrap();
     assert!(start.elapsed() < Duration::from_secs(20), "a process survived");
 }
+
+#[test]
+fn impossible_values_are_refused() {
+    let tmp = temp_dir("values");
+    let api = LauncherApi::new(Some(tmp.clone()), String::new(), Arc::new(|_ev: UiEvent| {}));
+    let id = json!("default-vanilla");
+    let edit = |updates: serde_json::Value| api.dispatch("update_instance", &[id.clone(), updates]);
+    let before = api.instances.get_instance("default-vanilla").unwrap();
+
+    assert!(edit(json!({"name": "   "})).is_err());
+    for ram in [json!(-5), json!(3), json!(2.5), json!(99_999_999u64), json!(4_294_969_344u64)] {
+        assert!(edit(json!({"name": "Perdu", "ram_mb": ram})).is_err(), "accepted: {ram}");
+    }
+    let after = api.instances.get_instance("default-vanilla").unwrap();
+    assert_eq!((&after.name, after.ram_mb), (&before.name, before.ram_mb));
+
+    edit(json!({"name": "  Survie  ", "ram_mb": 2048})).unwrap();
+    let after = api.instances.get_instance("default-vanilla").unwrap();
+    assert_eq!((after.name.as_str(), after.ram_mb), ("Survie", 2048));
+    edit(json!({"ram_mb": 0})).unwrap();
+
+    // Saved by an older version: the rest can still be changed.
+    let mut old = api.instances.get_instance("default-vanilla").unwrap();
+    old.ram_mb = 3;
+    api.instances.save_instance(&old).unwrap();
+    edit(json!({"name": "Renommée", "ram_mb": 3})).unwrap();
+
+    let accounts = || api.config.lock().unwrap().accounts.len();
+    let count = accounts();
+    for name in ["ab", "Zoé_12", "a b c", "dix-sept_lettres_", "<b>x</b>", ""] {
+        assert!(api.dispatch("add_offline_account", &[json!(name)]).is_err(), "accepted: {name}");
+    }
+    assert_eq!(accounts(), count);
+    api.dispatch("add_offline_account", &[json!(" Nalock_01 ")]).unwrap();
+    assert_eq!(accounts(), count + 1);
+    let _ = fs::remove_dir_all(&tmp);
+}

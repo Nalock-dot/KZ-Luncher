@@ -1,8 +1,8 @@
 {
   "active": true,
-  "id": "v2.2-launch",
+  "id": "maj-2.3",
   "badge": "K4ZOKU",
-  "title": "KZ-Luncher v2.2 — NeoForge/Forge, Éditeur HUD Drag & Drop & Quick Play Solo disponibles !",
-  "link_label": "Discord K4ZOKU",
-  "link_url": "https://discord.com/invite/K4ZOKU"
+  "title": "Nouvelle version de KZ-Luncher en ligne : correctifs de sécurité, mise à jour recommandée",
+  "link_label": "Télécharger",
+  "link_url": "https://github.com/Nalock-dot/KZ-Luncher/releases/latest"
 }

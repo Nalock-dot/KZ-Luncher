@@ -107,7 +107,7 @@ const I18N = {
     instances_title: "Mes Instances",
     instances_sub: "Profils isolés avec logos personnalisables, Vanilla, Fabric, Quilt ou Modpacks.",
     btn_import_mrpack: "Importer .mrpack",
-    btn_new_instance: "+ Nouvelle Instance",
+    btn_new_instance: "Nouvelle Instance",
     modrinth_title: "Découvrir sur Modrinth",
     modrinth_sub: "Installation en 1 clic avec dépendances automatiques dans",
     btn_search: "Rechercher",
@@ -167,7 +167,7 @@ const I18N = {
     instances_title: "My Instances",
     instances_sub: "Isolated profiles with custom logos, Vanilla, Fabric, Quilt, or Modpacks.",
     btn_import_mrpack: "Import .mrpack",
-    btn_new_instance: "+ New Instance",
+    btn_new_instance: "New Instance",
     modrinth_title: "Discover on Modrinth",
     modrinth_sub: "1-click installation with automatic dependencies into",
     btn_search: "Search",
@@ -663,6 +663,45 @@ async function loadAnnouncementBanner() {
     }
   } catch {
     bar.classList.add("hidden");
+  }
+}
+
+/** Say at startup that a newer version is online. Nothing is installed without a click. */
+async function announceUpdate() {
+  let res;
+  try {
+    res = await api().check_launcher_update();
+  } catch {
+    return;
+  }
+  if (!res?.update_available) return;
+  const bar = document.getElementById("update-bar");
+  document.getElementById("update-bar-text").textContent =
+    `KZ-Luncher v${res.latest_version} est disponible (tu as la v${res.current_version})`;
+  const btn = document.getElementById("btn-update-now");
+  btn.onclick = async () => {
+    btn.disabled = true;
+    await installUpdate(res);
+    btn.disabled = false;
+  };
+  document.getElementById("btn-update-later").onclick = () => bar.classList.add("hidden");
+  document.getElementById("k4zoku-announcement-bar").classList.add("hidden");
+  bar.classList.remove("hidden");
+}
+
+/** Install the release found by check_launcher_update, or open its page when that is impossible. */
+async function installUpdate(res) {
+  // The launcher restarts: it would lose track of the running game.
+  if (state.isLaunching || state.isGameRunning) {
+    showToast("Ferme Minecraft avant de mettre à jour le launcher.", "error", 6000);
+    return;
+  }
+  try {
+    showToast(`Téléchargement de KZ-Luncher v${res.latest_version}...`, "info", 15000);
+    await api().apply_github_update();
+  } catch (err) {
+    showToast(`Mise à jour auto échouée : ${err.message}`, "error", 8000);
+    if (res.release_url) api().open_external_url(res.release_url);
   }
 }
 
@@ -1421,7 +1460,7 @@ async function loadStorage() {
       skins: "Skins 3D",
       cache: "Cache temporaire",
     };
-    const total = Math.max(1, info.total_mb);
+    const total = info.total_mb || 1;
     const counts = info.file_counts || {};
     bars.innerHTML = Object.entries(info.sections)
       .map(([key, mb]) => {
@@ -1841,6 +1880,7 @@ window.openEditInstance = (id) => {
   document.getElementById("edit-inst-id").value = inst.id;
   document.getElementById("edit-inst-name").value = inst.name;
   document.getElementById("edit-inst-ram").value = inst.ram_mb || 0;
+  document.getElementById("edit-inst-ram").max = String(state.systemInfo.max_alloc_mb || 32768);
   document.getElementById("edit-inst-group").value = inst.group || "";
   document.getElementById("edit-inst-version").value = inst.mc_version || "1.21.4";
   document.getElementById("edit-inst-loader").value = inst.loader || "vanilla";
@@ -3402,7 +3442,7 @@ function setupEvents() {
       renderAll();
       showToast("Instance mise à jour", "success");
     } catch (err) {
-      showToast(`Erreur : ${err}`, "error");
+      showToast(err.message, "error", 6000);
     }
   };
   document.getElementById("btn-edit-copy-keybinds").onclick = async () => {
@@ -4012,13 +4052,7 @@ function setupEvents() {
     const res = await api().check_launcher_update();
     if (res.update_available) {
       if (res.download_url && confirm(`Nouvelle version v${res.latest_version} disponible !\n\nTélécharger, installer et redémarrer KZ-Luncher automatiquement ?`)) {
-        try {
-          showToast(`Téléchargement de KZ-Luncher v${res.latest_version}...`, "info");
-          await api().apply_github_update();
-        } catch (err) {
-          showToast(`Mise à jour auto échouée : ${err}`, "error");
-          if (res.release_url) api().open_external_url(res.release_url);
-        }
+        await installUpdate(res);
       } else if (res.release_url) {
         showToast(`Nouvelle version v${res.latest_version} disponible !`, "success");
         api().open_external_url(res.release_url);
@@ -4140,7 +4174,13 @@ function setupEvents() {
   document.getElementById("btn-add-offline").onclick = async () => {
     const username = document.getElementById("offline-username").value.trim();
     if (!username) return;
-    const res = await api().add_offline_account(username);
+    let res;
+    try {
+      res = await api().add_offline_account(username);
+    } catch (err) {
+      showToast(err.message, "error", 6000);
+      return;
+    }
     state.accounts = res.accounts;
     state.activeAccount = res.active_account;
     document.getElementById("offline-username").value = "";
@@ -4192,7 +4232,7 @@ window.addEventListener("pywebviewready", async () => {
 
   setupEvents();
   renderAll();
-  loadAnnouncementBanner();
+  loadAnnouncementBanner().then(announceUpdate);
   refreshServers();
   loadNews();
   if (initial.auto_launch_instance) {
