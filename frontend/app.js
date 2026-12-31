@@ -201,13 +201,13 @@ function api() {
   return window.pywebview.api;
 }
 
-function showToast(message, kind = "info") {
+function showToast(message, kind = "info", duration = 3600) {
   const container = document.getElementById("toast-container");
   const el = document.createElement("div");
   el.className = `toast toast-${kind}`;
   el.textContent = message;
   container.appendChild(el);
-  setTimeout(() => el.remove(), 3600);
+  setTimeout(() => el.remove(), duration);
 }
 
 function escapeHtml(str) {
@@ -221,6 +221,65 @@ function escapeHtml(str) {
 
 function jsArg(str) {
   return escapeHtml(String(str ?? "").replaceAll("\\", "\\\\").replaceAll("'", "\\'"));
+}
+
+// Remote articles (RSS feeds, patch notes) are never inserted as is: the page can call the whole
+// launcher API. Only the tags below are rebuilt, without any of their original attributes
+// except the ones explicitly checked here.
+const NEWS_TAGS = new Set(
+  ("a b blockquote br code dd div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img li ol p pre " +
+    "s span strong sub sup table tbody td tfoot th thead tr u ul").split(" ")
+);
+const NEWS_DROPPED_TAGS = new Set("script style iframe frame object embed svg math template noscript form".split(" "));
+const isWebUrl = (value) => /^https?:\/\//i.test(value || "");
+
+function sanitizeNewsHtml(html) {
+  const parsed = new DOMParser().parseFromString(String(html ?? ""), "text/html");
+  const clean = document.createDocumentFragment();
+  const copy = (from, to) => {
+    for (const node of from.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        to.appendChild(document.createTextNode(node.textContent));
+        continue;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      const tag = node.localName;
+      if (NEWS_DROPPED_TAGS.has(tag)) continue;
+      if (!NEWS_TAGS.has(tag)) {
+        copy(node, to);
+        continue;
+      }
+      const el = document.createElement(tag);
+      if (tag === "a" && isWebUrl(node.getAttribute("href"))) {
+        el.setAttribute("href", node.getAttribute("href"));
+      }
+      if (tag === "img") {
+        if (!isWebUrl(node.getAttribute("src"))) continue;
+        el.setAttribute("src", node.getAttribute("src"));
+        el.setAttribute("alt", node.getAttribute("alt") || "");
+      }
+      if (tag === "td" || tag === "th") {
+        for (const name of ["colspan", "rowspan"]) {
+          if (/^\d{1,2}$/.test(node.getAttribute(name) || "")) el.setAttribute(name, node.getAttribute(name));
+        }
+      }
+      copy(node, el);
+      to.appendChild(el);
+    }
+  };
+  copy(parsed.body, clean);
+  return clean;
+}
+
+// Show a sanitized article; its links open in the system browser, never inside the app.
+function renderArticle(container, html) {
+  container.replaceChildren(sanitizeNewsHtml(html));
+  container.querySelectorAll("a[href]").forEach((a) => {
+    a.onclick = (e) => {
+      e.preventDefault();
+      api().open_external_url(a.getAttribute("href"));
+    };
+  });
 }
 
 function formatPlaytime(seconds) {
@@ -1542,15 +1601,13 @@ window.openCfNewsModal = (idx) => {
   if (!c) return;
   document.getElementById("modal-news-title").textContent = `${c.title} (${c.source})`;
   const bodyEl = document.getElementById("modal-news-body");
-  const cleanHtml = String(c.body || `<p>${escapeHtml(c.summary)}</p>`)
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
-    .replace(/\son\w+="[^"]*"/gi, "");
-  bodyEl.innerHTML =
-    cleanHtml +
-    (c.url
-      ? `<div style="margin-top:12px;"><button class="primary-btn" onclick="api().open_external_url('${jsArg(c.url)}')">Lire sur ${escapeHtml(c.source)} &#x2197;</button></div>`
-      : "");
+  renderArticle(bodyEl, c.body || `<p>${escapeHtml(c.summary)}</p>`);
+  if (c.url) {
+    bodyEl.insertAdjacentHTML(
+      "beforeend",
+      `<div style="margin-top:12px;"><button class="primary-btn" onclick="api().open_external_url('${jsArg(c.url)}')">Lire sur ${escapeHtml(c.source)} &#x2197;</button></div>`
+    );
+  }
   document.getElementById("modal-news").classList.remove("hidden");
 };
 
@@ -1717,18 +1774,7 @@ window.openNewsModal = async (idx) => {
     } catch {}
   }
 
-  const cleanHtml = String(rawBody || `<p>${escapeHtml(item.summary || "Aucune note disponible.")}</p>`)
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
-    .replace(/\son\w+="[^"]*"/gi, "");
-  bodyEl.innerHTML = cleanHtml;
-  bodyEl.querySelectorAll("a[href]").forEach((a) => {
-    const href = a.getAttribute("href");
-    a.onclick = (e) => {
-      e.preventDefault();
-      if (href && /^https?:\/\//i.test(href)) api().open_external_url(href);
-    };
-  });
+  renderArticle(bodyEl, rawBody || `<p>${escapeHtml(item.summary || "Aucune note disponible.")}</p>`);
 };
 
 window.selectInstance = async (id) => {
@@ -3757,7 +3803,7 @@ function setupEvents() {
       if (res.download_url && confirm(`Nouvelle version v${res.latest_version} disponible !\n\nTélécharger, installer et redémarrer KZ-Luncher automatiquement ?`)) {
         try {
           showToast(`Téléchargement de KZ-Luncher v${res.latest_version}...`, "info");
-          await api().apply_github_update(res.download_url);
+          await api().apply_github_update();
         } catch (err) {
           showToast(`Mise à jour auto échouée : ${err}`, "error");
           if (res.release_url) api().open_external_url(res.release_url);
@@ -3907,6 +3953,7 @@ function setupEvents() {
 
 window.addEventListener("pywebviewready", async () => {
   const initial = await api().get_initial_state();
+  if (initial.config_warning) showToast(initial.config_warning, "error", 15000);
   state.settings = initial.settings;
   state.systemInfo = initial.system_info || {};
   state.jvmPresets = initial.jvm_presets || {};

@@ -1,15 +1,17 @@
 //! GitHub Releases auto-update checker & self-updater for KZ-Luncher.
 
-use crate::http_util::http_agent;
+use crate::http_util::{get_text, http_agent};
 use crate::mojang::download_file;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use zip::ZipArchive;
 
 pub const APP_VERSION: &str = "2.0.0";
 pub const DISCORD_INVITE_URL: &str = "https://discord.com/invite/K4ZOKU";
+const CHECKSUMS_ASSET: &str = "SHA256SUMS.txt";
 
 pub fn parse_semver(version_str: &str) -> Vec<u32> {
     let clean = version_str
@@ -29,6 +31,47 @@ pub fn parse_semver(version_str: &str) -> Vec<u32> {
     }
 }
 
+/// `owner/name` made of the characters GitHub allows, nothing that could bend the URL.
+pub fn is_valid_repo_slug(slug: &str) -> bool {
+    let part_ok = |p: &str| {
+        !p.is_empty()
+            && p != "."
+            && p != ".."
+            && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    matches!(slug.split_once('/'), Some((owner, name)) if part_ok(owner) && part_ok(name))
+}
+
+/// True only for a file attached to a release of `repo_slug` on github.com.
+pub fn is_release_asset_url(repo_slug: &str, url: &str) -> bool {
+    let prefix = format!("https://github.com/{repo_slug}/releases/download/").to_ascii_lowercase();
+    let low = url.to_ascii_lowercase();
+    is_valid_repo_slug(repo_slug)
+        && low.starts_with(&prefix)
+        && !low.contains("..")
+        && !low.contains("%2e")
+}
+
+/// Find the hash of `asset_name` in a `SHA256SUMS.txt` (`<hex>  <file>` lines).
+pub fn expected_sha256(sums: &str, asset_name: &str) -> Option<String> {
+    sums.trim_start_matches('\u{feff}').lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        let hash = parts.next()?;
+        let name = parts.next()?.trim_start_matches('*');
+        (name.eq_ignore_ascii_case(asset_name)
+            && hash.len() == 64
+            && hash.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
+    })
+}
+
+fn file_sha256(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher).map_err(|e| e.to_string())?;
+    Ok(hex::encode(hasher.finalize()))
+}
+
 pub fn check_github_update(repo_slug: &str, current_version: &str) -> Value {
     let slug = repo_slug.trim().trim_matches('/');
     let base = || {
@@ -38,10 +81,11 @@ pub fn check_github_update(repo_slug: &str, current_version: &str) -> Value {
             "update_available": false,
             "release_url": "",
             "download_url": "",
+            "checksums_url": "",
             "notes": "",
         })
     };
-    if slug.is_empty() || !slug.contains('/') {
+    if !is_valid_repo_slug(slug) {
         return base();
     }
 
@@ -76,6 +120,7 @@ pub fn check_github_update(repo_slug: &str, current_version: &str) -> Value {
     // Find best downloadable asset (.exe preferred, fallback portable .zip)
     let mut exe_url = String::new();
     let mut zip_url = String::new();
+    let mut checksums_url = String::new();
     if let Some(assets) = data.get("assets").and_then(|v| v.as_array()) {
         for a in assets {
             let name = a
@@ -91,6 +136,8 @@ pub fn check_github_update(repo_slug: &str, current_version: &str) -> Value {
                 exe_url = dl.to_string();
             } else if name.ends_with(".zip") && name.contains("portable") {
                 zip_url = dl.to_string();
+            } else if name.eq_ignore_ascii_case(CHECKSUMS_ASSET) {
+                checksums_url = dl.to_string();
             }
         }
     }
@@ -102,26 +149,59 @@ pub fn check_github_update(repo_slug: &str, current_version: &str) -> Value {
         "update_available": is_newer,
         "release_url": data.get("html_url").and_then(|v| v.as_str()).unwrap_or(""),
         "download_url": download_url,
+        "checksums_url": checksums_url,
         "notes": notes,
     })
 }
 
-/// Download a newer KZ-Luncher.exe (or extract it from the portable ZIP) and schedule a clean
-/// self-replace + relaunch after the current process exits.
-pub fn download_and_apply_update(download_url: &str) -> Result<Value, String> {
-    let url = download_url.trim();
-    if url.is_empty() {
-        return Err("Aucune URL de téléchargement disponible pour cette release.".to_string());
+/// Download the latest release of `repo_slug`, check it against the release's SHA256SUMS.txt and
+/// schedule a self-replace + relaunch after the current process exits.
+///
+/// The download address is read from GitHub here: the interface cannot choose it.
+pub fn download_and_apply_update(repo_slug: &str) -> Result<Value, String> {
+    let slug = repo_slug.trim().trim_matches('/');
+    let info = check_github_update(slug, APP_VERSION);
+    let field = |key: &str| info.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if info.get("update_available").and_then(|v| v.as_bool()) != Some(true) {
+        return Err("Aucune mise à jour disponible.".to_string());
     }
+    let url = field("download_url");
+    let sums_url = field("checksums_url");
+    if !is_release_asset_url(slug, &url) {
+        return Err("Aucun fichier de mise à jour valide dans cette release.".to_string());
+    }
+    if !is_release_asset_url(slug, &sums_url) {
+        return Err(format!(
+            "Release sans {CHECKSUMS_ASSET} : mise à jour automatique refusée."
+        ));
+    }
+    let asset_name = url.rsplit('/').next().unwrap_or("").to_string();
+    let expected = expected_sha256(&get_text(&sums_url, 20)?, &asset_name)
+        .ok_or_else(|| format!("{asset_name} absent de {CHECKSUMS_ASSET} : mise à jour refusée."))?;
+
     let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let tmp_dir = std::env::temp_dir().join("kz_luncher_updater");
     let _ = fs::create_dir_all(&tmp_dir);
 
     let staged_exe: PathBuf = tmp_dir.join("KZ-Luncher-new.exe");
-    if url.to_ascii_lowercase().ends_with(".zip") {
-        let zip_path = tmp_dir.join("update.zip");
-        download_file(url, &zip_path, None, 120)?;
-        let file = File::open(&zip_path).map_err(|e| e.to_string())?;
+    let is_zip = asset_name.to_ascii_lowercase().ends_with(".zip");
+    let downloaded = if is_zip {
+        tmp_dir.join("update.zip")
+    } else {
+        staged_exe.clone()
+    };
+    // download_file keeps an existing file when it has no SHA-1 to compare: remove the leftovers
+    // of a previous update first.
+    let _ = fs::remove_file(&staged_exe);
+    let _ = fs::remove_file(&downloaded);
+    download_file(&url, &downloaded, None, 120)?;
+    if file_sha256(&downloaded)? != expected {
+        let _ = fs::remove_file(&downloaded);
+        return Err("Fichier téléchargé corrompu ou modifié (SHA-256 différent).".to_string());
+    }
+
+    if is_zip {
+        let file = File::open(&downloaded).map_err(|e| e.to_string())?;
         let mut zf = ZipArchive::new(file).map_err(|e| format!("Archive invalide : {e}"))?;
         let mut found = false;
         for i in 0..zf.len() {
@@ -136,8 +216,6 @@ pub fn download_and_apply_update(download_url: &str) -> Result<Value, String> {
         if !found {
             return Err("KZ-Luncher.exe introuvable dans l'archive de mise à jour.".to_string());
         }
-    } else {
-        download_file(url, &staged_exe, None, 120)?;
     }
 
     #[cfg(windows)]

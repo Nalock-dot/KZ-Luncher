@@ -38,27 +38,22 @@ pub fn create_instance_desktop_shortcut(
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let esc = |s: &str| s.replace('\'', "''");
-    let target_s = exe.to_string_lossy();
-    let args = format!("--launch \"{instance_id}\"");
-
-    let script = format!(
-        "$ws = New-Object -ComObject WScript.Shell; \
-         $s = $ws.CreateShortcut('{}'); \
-         $s.TargetPath = '{}'; \
-         $s.Arguments = '{}'; \
-         $s.WorkingDirectory = '{}'; \
-         $s.IconLocation = '{},0'; \
-         $s.Save()",
-        esc(&lnk_path.to_string_lossy()),
-        esc(&target_s),
-        esc(&args),
-        esc(&work_dir.to_string_lossy()),
-        esc(&target_s),
-    );
+    // Values travel as environment variables, never as script text: an instance name can come
+    // from a downloaded modpack, and PowerShell treats ’ like a quote.
+    let script = "$ws = New-Object -ComObject WScript.Shell; \
+         $s = $ws.CreateShortcut($env:KZ_LNK); \
+         $s.TargetPath = $env:KZ_EXE; \
+         $s.Arguments = $env:KZ_ARGS; \
+         $s.WorkingDirectory = $env:KZ_DIR; \
+         $s.IconLocation = $env:KZ_EXE + ',0'; \
+         $s.Save()";
 
     let mut cmd = Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("KZ_LNK", &lnk_path)
+        .env("KZ_EXE", &exe)
+        .env("KZ_ARGS", format!("--launch \"{instance_id}\""))
+        .env("KZ_DIR", &work_dir);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

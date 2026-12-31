@@ -215,7 +215,7 @@ impl AccountProfile {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct PersistedConfig {
     #[serde(default)]
     settings: LauncherSettings,
@@ -223,11 +223,20 @@ struct PersistedConfig {
     accounts: Vec<AccountProfile>,
 }
 
+/// Parse `config.json`, accepting the UTF-8 BOM some editors add.
+fn parse_config(bytes: &[u8]) -> Option<PersistedConfig> {
+    serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)).ok()
+}
+
 #[derive(Debug, Clone)]
 pub struct ConfigManager {
     pub root_dir: PathBuf,
     pub settings: LauncherSettings,
     pub accounts: Vec<AccountProfile>,
+    /// What to tell the user when `config.json` could not be loaded as is.
+    pub load_warning: Option<String>,
+    /// Set when the file on disk must not be overwritten (it could not be read or copied).
+    save_blocked: bool,
 }
 
 impl ConfigManager {
@@ -237,6 +246,8 @@ impl ConfigManager {
             root_dir: root,
             settings: LauncherSettings::default(),
             accounts: Vec::new(),
+            load_warning: None,
+            save_blocked: false,
         };
         mgr.ensure_directories();
         mgr.load();
@@ -275,11 +286,31 @@ impl ConfigManager {
             self.save();
             return;
         }
-        let Ok(raw_text) = fs::read_to_string(&cfg) else {
+        let Ok(bytes) = fs::read(&cfg) else {
+            self.keep_file_untouched();
             return;
         };
-        let Ok(mut parsed) = serde_json::from_str::<PersistedConfig>(&raw_text) else {
-            return;
+        let mut recovered = false;
+        let mut parsed = match parse_config(&bytes) {
+            Some(parsed) => parsed,
+            None => {
+                // Damaged file: put a copy aside before anything can overwrite it.
+                let Some(kept) = self.copy_damaged_file() else {
+                    self.keep_file_untouched();
+                    return;
+                };
+                recovered = true;
+                let backup = fs::read(self.backup_file()).ok().and_then(|b| parse_config(&b));
+                let outcome = if backup.is_some() {
+                    "La dernière sauvegarde a été restaurée"
+                } else {
+                    "Aucune sauvegarde : les réglages par défaut sont utilisés"
+                };
+                self.load_warning = Some(format!(
+                    "config.json était abîmé. {outcome}. Le fichier d'origine est conservé : {kept}"
+                ));
+                backup.unwrap_or_default()
+            }
         };
 
         let legacy_addrs = [
@@ -321,9 +352,33 @@ impl ConfigManager {
         if self.accounts.is_empty() {
             self.accounts.push(AccountProfile::default_steve());
         }
+        if recovered {
+            self.save();
+        }
+    }
+
+    pub fn backup_file(&self) -> PathBuf { self.root_dir.join("config.json.bak") }
+
+    fn copy_damaged_file(&self) -> Option<String> {
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%.3f");
+        let name = format!("config.damaged-{stamp}.json");
+        fs::copy(self.config_file(), self.root_dir.join(&name)).ok()?;
+        Some(name)
+    }
+
+    fn keep_file_untouched(&mut self) {
+        self.save_blocked = true;
+        self.accounts = vec![AccountProfile::default_steve()];
+        self.load_warning = Some(
+            "config.json est illisible pour le moment. Rien ne sera enregistré pendant cette session : redémarre le launcher."
+                .to_string(),
+        );
     }
 
     pub fn save(&self) {
+        if self.save_blocked {
+            return;
+        }
         let serialized_accounts: Vec<AccountProfile> = self
             .accounts
             .iter()
@@ -341,8 +396,10 @@ impl ConfigManager {
         };
         if let Ok(json_str) = serde_json::to_string_pretty(&payload) {
             let tmp = self.root_dir.join("config.json.tmp");
-            if fs::write(&tmp, json_str).is_ok() {
-                let _ = fs::rename(&tmp, self.config_file());
+            if fs::write(&tmp, json_str).is_ok() && fs::rename(&tmp, self.config_file()).is_ok() {
+                // Copy of the version just written (not the previous one, so a removed account
+                // does not linger in it): load() falls back to it.
+                let _ = fs::copy(self.config_file(), self.backup_file());
             }
         }
     }

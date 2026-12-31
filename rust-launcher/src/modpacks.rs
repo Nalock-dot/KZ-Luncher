@@ -3,7 +3,7 @@
 use crate::instances::{GameInstance, InstanceManager};
 use crate::modrinth::{get_best_project_version, lookup_files_by_sha1};
 use crate::mojang::{compute_file_sha1, download_file, ProgressCb};
-use crate::security::validate_download_url;
+use crate::security::{is_safe_filename, safe_relative_path, validate_download_url};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -15,22 +15,29 @@ use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+/// Destination of an `overrides/` entry relative to the game folder, `None` for folder entries.
+fn override_path(member: &str, strip_prefix: &str) -> Result<Option<PathBuf>, String> {
+    let rel = member
+        .strip_prefix(strip_prefix)
+        .unwrap_or(member)
+        .trim_start_matches(['/', '\\']);
+    if rel.is_empty() || member.ends_with('/') {
+        return Ok(None);
+    }
+    safe_relative_path(rel)
+        .map(Some)
+        .ok_or_else(|| format!("Chemin interdit dans l'archive : {member}"))
+}
+
 fn safe_extract_member(
     zf: &mut ZipArchive<File>,
     member: &str,
     target_root: &Path,
     strip_prefix: &str,
 ) -> Result<(), String> {
-    let rel = member
-        .strip_prefix(strip_prefix)
-        .unwrap_or(member)
-        .trim_start_matches(['/', '\\']);
-    if rel.is_empty() || member.ends_with('/') {
+    let Some(rel) = override_path(member, strip_prefix)? else {
         return Ok(());
-    }
-    if rel.contains("..") {
-        return Err(format!("Chemin interdit dans l'archive : {member}"));
-    }
+    };
     let dest = target_root.join(rel);
     if let Some(p) = dest.parent() {
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
@@ -107,6 +114,49 @@ pub fn install_mrpack_file(
         .to_string_lossy()
         .to_string();
 
+    // Validate everything the pack wants to write before creating anything on disk:
+    // a rejected pack must leave no instance behind.
+    if !is_safe_filename(mc_version) || (!loader_version.is_empty() && !is_safe_filename(loader_version)) {
+        return Err("Version Minecraft ou loader invalide dans le modpack.".to_string());
+    }
+    let mut planned: Vec<(String, PathBuf, Option<String>)> = Vec::new();
+    if let Some(files) = index.get("files").and_then(|v| v.as_array()) {
+        for entry in files {
+            if entry.pointer("/env/client").and_then(|v| v.as_str()) == Some("unsupported") {
+                continue;
+            }
+            let Some(url) = entry
+                .get("downloads")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+                .and_then(|v| v.as_str())
+            else {
+                continue;
+            };
+            let Some(raw_path) = entry.get("path").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let rel = safe_relative_path(raw_path)
+                .ok_or_else(|| format!("Chemin interdit dans le modpack : {raw_path}"))?;
+            validate_download_url(url, true)?;
+            let sha1 = entry
+                .pointer("/hashes/sha1")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            planned.push((url.to_string(), rel, sha1));
+        }
+    }
+    let member_names: Vec<String> = (0..zf.len())
+        .filter_map(|i| zf.by_index(i).ok().map(|f| f.name().to_string()))
+        .collect();
+    for member in &member_names {
+        for prefix in ["overrides/", "client-overrides/"] {
+            if member.starts_with(prefix) {
+                override_path(member, prefix)?;
+            }
+        }
+    }
+
     let created = instances.create_instance(
         &pack_name,
         mc_version,
@@ -123,34 +173,10 @@ pub fn install_mrpack_file(
         .ok_or("ID instance manquant")?;
     let game_dir = instances.instance_game_dir(inst_id);
 
-    let mut tasks: Vec<(String, PathBuf, Option<String>)> = Vec::new();
-    if let Some(files) = index.get("files").and_then(|v| v.as_array()) {
-        for entry in files {
-            if entry.pointer("/env/client").and_then(|v| v.as_str()) == Some("unsupported") {
-                continue;
-            }
-            let Some(url) = entry
-                .get("downloads")
-                .and_then(|v| v.as_array())
-                .and_then(|a| a.first())
-                .and_then(|v| v.as_str())
-            else {
-                continue;
-            };
-            let Some(rel_path) = entry.get("path").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            if rel_path.contains("..") || rel_path.starts_with('/') || rel_path.starts_with('\\') {
-                continue;
-            }
-            validate_download_url(url, true)?;
-            let sha1 = entry
-                .pointer("/hashes/sha1")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            tasks.push((url.to_string(), game_dir.join(rel_path), sha1));
-        }
-    }
+    let tasks: Vec<(String, PathBuf, Option<String>)> = planned
+        .into_iter()
+        .map(|(url, rel, sha1)| (url, game_dir.join(rel), sha1))
+        .collect();
 
     let total = tasks.len();
     if let Some(cb) = progress_cb {
@@ -219,9 +245,6 @@ pub fn install_mrpack_file(
             total.max(1),
         );
     }
-    let member_names: Vec<String> = (0..zf.len())
-        .filter_map(|i| zf.by_index(i).ok().map(|f| f.name().to_string()))
-        .collect();
     for member in member_names {
         if member.starts_with("overrides/") {
             safe_extract_member(&mut zf, &member, &game_dir, "overrides/")?;

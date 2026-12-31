@@ -3,7 +3,9 @@
 use crate::http_util::get_json;
 use crate::nbt::{read_world_cheats, write_world_cheats};
 use crate::optimizer::merge_minecraft_options;
-use crate::security::{is_safe_filename, redact_sensitive_text, scan_mod_jar, JarScanResult};
+use crate::security::{
+    is_safe_filename, redact_sensitive_text, safe_relative_path, scan_mod_jar, JarScanResult,
+};
 use base64::Engine;
 use chrono::{DateTime, Local};
 use regex::Regex;
@@ -1391,12 +1393,11 @@ impl InstanceManager {
             }
             let raw_str = target.to_string_lossy();
             let clean_path = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
-            let escaped = clean_path.replace('\'', "''");
-            let ps = format!(
-                "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $img = [System.Drawing.Image]::FromFile('{escaped}'); [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()"
-            );
+            // The path travels as an environment variable, never as script text.
+            let ps = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $img = [System.Drawing.Image]::FromFile($env:KZ_SHOT); [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()";
             let status = Command::new("powershell")
-                .args(["-NoProfile", "-STA", "-Command", &ps])
+                .args(["-NoProfile", "-STA", "-Command", ps])
+                .env("KZ_SHOT", clean_path)
                 .creation_flags(0x0800_0000)
                 .status()
                 .map_err(|e| e.to_string())?;
@@ -1669,10 +1670,10 @@ impl InstanceManager {
         for i in 0..zf.len() {
             let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
             let name = entry.name().to_string();
-            if name.contains("..") || name.starts_with('/') || name.starts_with('\\') {
+            let Some(rel) = safe_relative_path(&name) else {
                 continue;
-            }
-            let target = saves_dir.join(&name);
+            };
+            let target = saves_dir.join(rel);
             if name.ends_with('/') {
                 let _ = fs::create_dir_all(&target);
             } else {

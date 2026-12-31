@@ -18,6 +18,7 @@ pub mod optimizer;
 pub mod profile;
 pub mod security;
 pub mod server_ping;
+pub mod shell;
 pub mod shortcuts;
 pub mod skins;
 pub mod updater;

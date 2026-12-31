@@ -5,7 +5,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use url::Url;
 
@@ -157,12 +157,33 @@ pub fn validate_download_url(raw_url: &str, require_trusted_host: bool) -> Resul
     Ok(())
 }
 
-/// Ensure a filename contains no directory traversal or path separators.
+/// Ensure a filename contains no directory traversal, path separators or drive letter.
 pub fn is_safe_filename(filename: &str) -> bool {
     if filename.is_empty() || filename == "." || filename == ".." {
         return false;
     }
-    !filename.contains('/') && !filename.contains('\\') && !filename.contains("..")
+    !filename.contains(['/', '\\', ':']) && !filename.contains("..")
+}
+
+/// Turn an untrusted archive or manifest path into a relative path that cannot leave the folder
+/// it is joined to. Returns `None` for absolute paths, drive letters (`C:`), `..` segments and
+/// segments Windows would silently rewrite (trailing dot or space).
+pub fn safe_relative_path(raw: &str) -> Option<PathBuf> {
+    let unified = raw.replace('\\', "/");
+    if unified.starts_with('/') {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for part in unified.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part.contains(':') || part.ends_with('.') || part.ends_with(' ') {
+            return None;
+        }
+        out.push(part);
+    }
+    (!out.as_os_str().is_empty()).then_some(out)
 }
 
 fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {

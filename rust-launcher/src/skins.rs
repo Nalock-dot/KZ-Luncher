@@ -244,7 +244,9 @@ impl SkinWardrobe {
             self.entries = parsed
                 .skins
                 .into_iter()
-                .filter(|e| self.skins_dir.join(&e.filename).exists())
+                // wardrobe.json can come from an imported profile: never follow a path out
+                // of the skins folder.
+                .filter(|e| is_safe_filename(&e.filename) && self.skins_dir.join(&e.filename).exists())
                 .collect();
         }
     }

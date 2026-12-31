@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use kz_luncher::api::{LauncherApi, UiEvent};
+use kz_luncher::shell::open_url;
 use rust_embed::Embed;
 use serde::Deserialize;
 use serde_json::Value;
@@ -77,6 +78,11 @@ const BRIDGE_INIT_JS: &str = r#"
   });
 })();
 "#;
+
+/// True for pages served by the launcher itself (the embedded frontend).
+fn is_app_url(url: &str) -> bool {
+    url.starts_with("http://kz.localhost/") || url.starts_with("kz://localhost/")
+}
 
 fn mime_for_path(path: &str) -> &'static str {
     let low = path.to_ascii_lowercase();
@@ -282,7 +288,23 @@ fn main() {
                     .unwrap(),
             }
         })
+        // The window only ever shows the embedded interface: a web page loaded in it would
+        // receive the launcher API. Links go to the system browser instead.
+        .with_navigation_handler(|url| {
+            let inside = is_app_url(&url);
+            if !inside {
+                open_url(&url);
+            }
+            inside
+        })
+        .with_new_window_req_handler(|url| {
+            open_url(&url);
+            false
+        })
         .with_ipc_handler(move |req| {
+            if !is_app_url(&req.uri().to_string()) {
+                return;
+            }
             let body = req.body().clone();
             let Ok(call) = serde_json::from_str::<IpcCall>(&body) else {
                 return;

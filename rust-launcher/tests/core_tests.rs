@@ -866,14 +866,77 @@ fn test_mod_conflict_detector_and_kzprofile_roundtrip() {
     // Mutate theme then restore via import
     let mut m2 = Map::new();
     m2.insert("theme".into(), json!("aurora"));
+    m2.insert("cosmetics_api_url".into(), json!(""));
     api.config.lock().unwrap().update_settings(&m2);
     let imp = api.import_kz_profile_from(&prof_zip).unwrap();
     assert!(imp["restored"].as_u64().unwrap() >= 1);
     assert_eq!(api.config.lock().unwrap().settings.theme, "crimson");
-    assert_eq!(
-        api.config.lock().unwrap().settings.cosmetics_api_url,
-        "https://cosmetics.k4zoku.com"
-    );
+    // Server addresses are not taken from a profile.
+    assert_eq!(api.config.lock().unwrap().settings.cosmetics_api_url, "");
 
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+fn damaged_copies(dir: &std::path::Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("config.damaged-"))
+        .map(|e| fs::read_to_string(e.path()).unwrap())
+        .collect()
+}
+
+#[test]
+fn test_damaged_config_is_kept_and_restored_from_backup() {
+    let tmp = temp_test_dir("damaged_config");
+    let mut cfg = ConfigManager::new(Some(tmp.clone()));
+    kz_luncher::auth::add_offline_account(&mut cfg, "TestPlayer");
+
+    fs::write(cfg.config_file(), "{ \"settings\": ").unwrap();
+    let reloaded = ConfigManager::new(Some(tmp.clone()));
+    assert!(reloaded.accounts.iter().any(|a| a.username == "TestPlayer"));
+    assert!(reloaded.load_warning.is_some());
+    assert_eq!(damaged_copies(&tmp), vec!["{ \"settings\": ".to_string()]);
+
+    // The restored file loads normally, with no warning left.
+    assert!(ConfigManager::new(Some(tmp.clone())).load_warning.is_none());
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_damaged_config_without_backup_is_never_lost() {
+    let tmp = temp_test_dir("damaged_nobackup");
+    fs::write(tmp.join("config.json"), "").unwrap();
+    let cfg = ConfigManager::new(Some(tmp.clone()));
+    assert_eq!(cfg.accounts.len(), 1);
+    assert!(cfg.load_warning.is_some());
+    assert_eq!(damaged_copies(&tmp), vec![String::new()]);
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_config_with_utf8_bom_is_accepted() {
+    let tmp = temp_test_dir("bom_config");
+    fs::write(tmp.join("config.json"), "\u{feff}{\"settings\":{\"theme\":\"cobalt\"}}").unwrap();
+    let cfg = ConfigManager::new(Some(tmp.clone()));
+    assert_eq!(cfg.settings.theme, "cobalt");
+    assert!(cfg.load_warning.is_none());
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[cfg(windows)]
+#[test]
+fn test_unreadable_config_is_not_overwritten() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let tmp = temp_test_dir("locked_config");
+    let path = tmp.join("config.json");
+    fs::write(&path, "original").unwrap();
+    // share_mode(0): nobody else can open the file while this handle lives.
+    let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    let cfg = ConfigManager::new(Some(tmp.clone()));
+    assert!(cfg.load_warning.is_some());
+    drop(lock);
+    cfg.save();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original");
     let _ = fs::remove_dir_all(&tmp);
 }

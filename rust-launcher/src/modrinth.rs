@@ -3,7 +3,7 @@
 use crate::http_util::http_agent;
 use crate::mojang::{compute_file_sha1, download_file, ProgressCb};
 use crate::optimizer::ULTRA_FPS_MODS;
-use crate::security::scan_mod_jar;
+use crate::security::{is_safe_filename, scan_mod_jar};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -171,6 +171,9 @@ pub fn install_project_to_instance(
         .and_then(|v| v.as_str())
         .ok_or("URL Modrinth manquante")?;
     let sha1 = primary.pointer("/hashes/sha1").and_then(|v| v.as_str());
+    if !is_safe_filename(filename) {
+        return Err(format!("Nom de fichier Modrinth refusé : {filename}"));
+    }
 
     let folder_name = match project_type {
         "resourcepack" => "resourcepacks",
@@ -583,6 +586,9 @@ pub fn install_specific_version(
         .and_then(|v| v.as_str())
         .ok_or("URL manquante")?;
     let sha1 = primary.pointer("/hashes/sha1").and_then(|v| v.as_str());
+    if !is_safe_filename(filename) {
+        return Err(format!("Nom de fichier Modrinth refusé : {filename}"));
+    }
 
     let folder_name = match project_type {
         "resourcepack" => "resourcepacks",

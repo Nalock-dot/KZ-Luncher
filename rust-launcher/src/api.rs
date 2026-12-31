@@ -5,7 +5,7 @@ use crate::companion::{
     is_companion_installed, queue_live_world_commands, read_companion_cosmetics_back,
     sync_companion_state,
 };
-use crate::config::{get_system_info, jvm_presets, ConfigManager, SavedServer};
+use crate::config::{get_system_info, jvm_presets, ConfigManager, LauncherSettings, SavedServer};
 use crate::cosmetics::CosmeticsLocker;
 use crate::discord_rpc::DiscordRPC;
 use crate::instances::{fetch_fabric_profile, fetch_quilt_profile, InstanceManager};
@@ -27,8 +27,9 @@ use crate::news::{
 };
 use crate::optimizer::{apply_performance_profile, performance_profiles_summary};
 use crate::profile::UserProfileManager;
-use crate::security::{redact_sensitive_text, scan_mod_jar};
+use crate::security::{redact_sensitive_text, safe_relative_path, scan_mod_jar};
 use crate::server_ping::ping_servers_batch;
+use crate::shell::{open_folder, open_url};
 use crate::shortcuts::create_instance_desktop_shortcut;
 use crate::skins::{fetch_player_skin_data_url, validate_minecraft_skin_png, SkinWardrobe};
 use crate::updater::{
@@ -40,7 +41,6 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -56,6 +56,29 @@ pub enum UiEvent {
 }
 
 pub type EventSink = Arc<dyn Fn(UiEvent) + Send + Sync>;
+
+/// Settings a `.kzprofile` may change. Java path, JVM arguments, update repository, account and
+/// server endpoints stay whatever this PC already uses.
+const PROFILE_IMPORT_KEYS: &[&str] = &[
+    "ram_mb",
+    "resolution_width",
+    "resolution_height",
+    "fullscreen",
+    "theme",
+    "cozy_unlocked",
+    "performance_mode",
+    "companion_mod",
+    "auto_jvm_tuning",
+    "high_priority",
+    "native_window_frame",
+    "discord_rpc",
+    "language",
+    "minimize_on_launch",
+    "close_on_launch",
+    "auto_backup_worlds",
+    "sync_global_options",
+    "saved_servers",
+];
 
 pub struct LauncherApi {
     pub config: Mutex<ConfigManager>,
@@ -73,21 +96,6 @@ pub struct LauncherApi {
     log_buffer: Mutex<Vec<String>>,
     log_flusher_running: AtomicBool,
     event_sink: EventSink,
-}
-
-fn open_path_in_shell(target: &str) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("cmd")
-            .args(["/C", "start", "", target])
-            .creation_flags(0x0800_0000)
-            .spawn();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("xdg-open").arg(target).spawn();
-    }
 }
 
 fn arg_str(args: &[Value], idx: usize, default: &str) -> String {
@@ -256,6 +264,7 @@ impl LauncherApi {
                 let active_account =
                     serde_json::to_value(cfg.get_active_account()).unwrap_or(json!({}));
                 let root_dir = cfg.root_dir.to_string_lossy().to_string();
+                let config_warning = cfg.load_warning.clone();
                 drop(cfg);
 
                 let skins_g = self.skins.lock().unwrap();
@@ -281,6 +290,7 @@ impl LauncherApi {
                     "jvm_presets": jvm_presets(),
                     "perf_profiles": performance_profiles_summary(),
                     "root_dir": root_dir,
+                    "config_warning": config_warning,
                     "is_launching": self.launching.load(Ordering::Relaxed),
                     "is_game_running": self.game_running.load(Ordering::Relaxed),
                     "auto_launch_instance": self.auto_launch_instance,
@@ -311,7 +321,7 @@ impl LauncherApi {
                     root.join(&subpath)
                 };
                 let _ = fs::create_dir_all(&target);
-                open_path_in_shell(&target.to_string_lossy());
+                open_folder(&target);
                 Ok(Value::Null)
             }
             "open_file_location" => {
@@ -322,20 +332,15 @@ impl LauncherApi {
                 } else {
                     p
                 };
-                if target.exists() {
-                    open_path_in_shell(&target.to_string_lossy());
-                }
+                open_folder(target);
                 Ok(Value::Null)
             }
             "open_external_url" => {
-                let url = arg_str(args, 0, "");
-                if url.starts_with("https://") || url.starts_with("http://") {
-                    open_path_in_shell(&url);
-                }
+                open_url(&arg_str(args, 0, ""));
                 Ok(Value::Null)
             }
             "open_discord_invite" => {
-                open_path_in_shell(DISCORD_INVITE_URL);
+                open_url(DISCORD_INVITE_URL);
                 Ok(Value::Null)
             }
             "check_launcher_update" => {
@@ -1258,8 +1263,22 @@ impl LauncherApi {
                     .restore_world_backup(&instance_id, &backup_filename)
             }
             "apply_github_update" => {
-                let download_url = arg_str(args, 0, "");
-                let res = download_and_apply_update(&download_url)?;
+                let repo = self.config.lock().unwrap().settings.github_repo.clone();
+                // A repository other than the official one needs a native confirmation, which
+                // the web interface cannot click by itself.
+                if !repo.eq_ignore_ascii_case(&LauncherSettings::default().github_repo)
+                    && rfd::MessageDialog::new()
+                        .set_title("KZ-Luncher — source de mise à jour")
+                        .set_description(format!(
+                            "La mise à jour vient d'un dépôt non officiel :\ngithub.com/{repo}\n\nInstaller quand même ?"
+                        ))
+                        .set_buttons(rfd::MessageButtons::YesNo)
+                        .show()
+                        != rfd::MessageDialogResult::Yes
+                {
+                    return Err("Mise à jour annulée.".to_string());
+                }
+                let res = download_and_apply_update(&repo)?;
                 self.discord.close();
                 (self.event_sink)(UiEvent::Close);
                 Ok(res)
@@ -1883,13 +1902,16 @@ impl LauncherApi {
         for i in 0..zf.len() {
             let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
             let name = entry.name().to_string();
-            if name.contains("..") || name.starts_with('/') || name.starts_with('\\') || name.ends_with('/') {
+            if name.ends_with('/') || safe_relative_path(&name).is_none() {
                 continue;
             }
             if name == "settings.json" {
                 let mut txt = String::new();
                 if entry.read_to_string(&mut txt).is_ok() {
-                    if let Ok(map) = serde_json::from_str::<Map<String, Value>>(&txt) {
+                    if let Ok(mut map) = serde_json::from_str::<Map<String, Value>>(&txt) {
+                        // A profile can come from someone else: only take preferences, never
+                        // what decides which program runs or where the launcher connects.
+                        map.retain(|key, _| PROFILE_IMPORT_KEYS.contains(&key.as_str()));
                         self.config.lock().unwrap().update_settings(&map);
                         restored += 1;
                     }
