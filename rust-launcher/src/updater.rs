@@ -6,12 +6,26 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use zip::ZipArchive;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DISCORD_INVITE_URL: &str = "https://discord.com/invite/K4ZOKU";
 const CHECKSUMS_ASSET: &str = "SHA256SUMS.txt";
+
+/// Replaces the launcher once it has closed, retrying while Windows still holds the file. Paths
+/// come as environment variables: `cmd` reads this file in the console code page, which would
+/// garble the accents of a Windows user name.
+const UPDATE_SCRIPT: &str = "@echo off\r\n\
+set KZ_TRIES=0\r\n\
+:retry\r\n\
+\"%SystemRoot%\\System32\\ping.exe\" -n 2 127.0.0.1 >nul\r\n\
+copy /Y \"%KZ_NEW%\" \"%KZ_EXE%\" >nul 2>&1 && goto done\r\n\
+set /a KZ_TRIES+=1 >nul\r\n\
+if %KZ_TRIES% LSS 20 goto retry\r\n\
+:done\r\n\
+if defined KZ_RELAUNCH start \"\" /D \"%KZ_HOME%\" \"%KZ_EXE%\"\r\n\
+del \"%~f0\" >nul 2>&1\r\n";
 
 pub fn parse_semver(version_str: &str) -> Vec<u32> {
     let clean = version_str
@@ -218,22 +232,37 @@ pub fn download_and_apply_update(repo_slug: &str) -> Result<Value, String> {
         }
     }
 
+    spawn_replace_script(&tmp_dir, &staged_exe, &current_exe, true)
+        .map_err(|e| format!("Impossible de lancer le script de mise à jour : {e}"))?;
+
+    Ok(json!({ "restarting": true }))
+}
+
+/// Run `UPDATE_SCRIPT` from `work_dir`, without a window.
+pub fn spawn_replace_script(
+    work_dir: &Path,
+    new_exe: &Path,
+    current_exe: &Path,
+    relaunch: bool,
+) -> std::io::Result<Child> {
+    fs::write(work_dir.join("apply_update.bat"), UPDATE_SCRIPT)?;
+    let mut cmd = Command::new("cmd");
+    cmd.args(["/D", "/C", r".\apply_update.bat"])
+        .current_dir(work_dir)
+        .env("KZ_NEW", new_exe)
+        .env("KZ_EXE", current_exe)
+        .env("KZ_HOME", current_exe.parent().unwrap_or(work_dir))
+        .env_remove("KZ_RELAUNCH")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if relaunch {
+        cmd.env("KZ_RELAUNCH", "1");
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let bat_path = tmp_dir.join("apply_update.bat");
-        let cur = current_exe.to_string_lossy();
-        let src = staged_exe.to_string_lossy();
-        let script = format!(
-            "@echo off\r\ntimeout /t 2 /nobreak >nul\r\ncopy /Y \"{src}\" \"{cur}\" >nul\r\nstart \"\" \"{cur}\"\r\ndel \"%~f0\" >nul 2>&1\r\n"
-        );
-        fs::write(&bat_path, script).map_err(|e| e.to_string())?;
-        Command::new("cmd")
-            .args(["/C", &bat_path.to_string_lossy()])
-            .creation_flags(0x0800_0000)
-            .spawn()
-            .map_err(|e| format!("Impossible de lancer le script de mise à jour : {e}"))?;
+        cmd.creation_flags(0x0800_0000);
     }
-
-    Ok(json!({ "restarting": true }))
+    cmd.spawn()
 }

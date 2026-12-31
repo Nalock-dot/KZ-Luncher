@@ -5,7 +5,8 @@ use crate::http_util::get_json;
 use crate::nbt::{is_world_locked, read_world_cheats, write_world_cheats};
 use crate::optimizer::merge_minecraft_options;
 use crate::security::{
-    is_safe_filename, redact_sensitive_text, safe_relative_path, scan_mod_jar, JarScanResult,
+    check_unpacked_size, copy_limited, is_safe_filename, redact_sensitive_text, safe_relative_path,
+    scan_mod_jar, JarScanResult, MAX_MOD_METADATA_BYTES,
 };
 use base64::Engine;
 use chrono::{DateTime, Local};
@@ -22,6 +23,9 @@ use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+const MAX_ICON_BYTES: u64 = 16 * 1024 * 1024;
+const MIN_WORLD_BUDGET_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 pub const FABRIC_META_URL: &str = "https://meta.fabricmc.net/v2";
 pub const QUILT_META_URL: &str = "https://meta.quiltmc.org/v3";
@@ -115,12 +119,12 @@ fn extract_jar_icon(zf: &mut ZipArchive<File>, icon_ref: Option<&Value>) -> Stri
         if !cand.to_ascii_lowercase().ends_with(".png") {
             continue;
         }
-        if let Ok(mut entry) = zf.by_name(&cand) {
+        if let Ok(entry) = zf.by_name(&cand) {
             if entry.size() == 0 || entry.size() > 262_144 {
                 continue;
             }
             let mut raw = Vec::new();
-            if entry.read_to_end(&mut raw).is_ok() && !raw.is_empty() {
+            if entry.take(262_144).read_to_end(&mut raw).is_ok() && !raw.is_empty() {
                 return format!(
                     "data:image/png;base64,{}",
                     base64::engine::general_purpose::STANDARD.encode(raw)
@@ -206,7 +210,7 @@ pub fn inspect_mod_jar(jar_path: &Path) -> Value {
                 let read_ok = zf
                     .by_name("fabric.mod.json")
                     .ok()
-                    .and_then(|mut f| f.read_to_string(&mut buf).ok())
+                    .and_then(|f| f.take(MAX_MOD_METADATA_BYTES).read_to_string(&mut buf).ok())
                     .is_some();
                 if read_ok {
                     if let Ok(raw) = serde_json::from_str::<Value>(&buf) {
@@ -242,7 +246,7 @@ pub fn inspect_mod_jar(jar_path: &Path) -> Value {
                 let read_ok = zf
                     .by_name("quilt.mod.json")
                     .ok()
-                    .and_then(|mut f| f.read_to_string(&mut buf).ok())
+                    .and_then(|f| f.take(MAX_MOD_METADATA_BYTES).read_to_string(&mut buf).ok())
                     .is_some();
                 if read_ok {
                     if let Ok(raw) = serde_json::from_str::<Value>(&buf) {
@@ -271,8 +275,8 @@ pub fn inspect_mod_jar(jar_path: &Path) -> Value {
                     .copied();
                 if let Some(tname) = toml_name {
                     let mut text = String::new();
-                    if let Ok(mut f) = zf.by_name(tname) {
-                        let _ = f.read_to_string(&mut text);
+                    if let Ok(f) = zf.by_name(tname) {
+                        let _ = f.take(MAX_MOD_METADATA_BYTES).read_to_string(&mut text);
                     }
                     let re_name = Regex::new(r#"displayName\s*=\s*"([^"]+)""#).unwrap();
                     let re_ver = Regex::new(r#"version\s*=\s*"([^"]+)""#).unwrap();
@@ -417,6 +421,9 @@ impl InstanceManager {
             return String::new();
         }
         let path = game_dir.join(filename);
+        if fs::metadata(&path).map_or(true, |m| m.len() > MAX_ICON_BYTES) {
+            return String::new();
+        }
         let Ok(raw) = fs::read(&path) else {
             return String::new();
         };
@@ -1712,7 +1719,11 @@ impl InstanceManager {
         let _ = fs::create_dir_all(&saves_dir);
 
         let file = File::open(&zip_path).map_err(|e| e.to_string())?;
+        // World files are already compressed: a real backup never grows a hundredfold.
+        let archive_size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let mut remaining = archive_size.saturating_mul(100).max(MIN_WORLD_BUDGET_BYTES);
         let mut zf = ZipArchive::new(file).map_err(|e| format!("Archive ZIP invalide : {e}"))?;
+        check_unpacked_size(&mut zf, remaining)?;
 
         // Worlds contained in the backup: top-level folders holding at least one file.
         let mut worlds: Vec<String> = Vec::new();
@@ -1757,7 +1768,7 @@ impl InstanceManager {
             }
             let mut restored = 0usize;
             for i in 0..zf.len() {
-                let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
+                let entry = zf.by_index(i).map_err(|e| e.to_string())?;
                 let name = entry.name().to_string();
                 let Some(rel) = safe_relative_path(&name) else {
                     continue;
@@ -1771,7 +1782,8 @@ impl InstanceManager {
                     fs::create_dir_all(p).map_err(|e| e.to_string())?;
                 }
                 let mut dst = File::create(&target).map_err(|e| e.to_string())?;
-                std::io::copy(&mut entry, &mut dst).map_err(|e| format!("Sauvegarde abîmée ({name}) : {e}"))?;
+                remaining -= copy_limited(entry, &mut dst, remaining)
+                    .map_err(|e| format!("Sauvegarde abîmée ({name}) : {e}"))?;
                 restored += 1;
             }
             Ok(restored)

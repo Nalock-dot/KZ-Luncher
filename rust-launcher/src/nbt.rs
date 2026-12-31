@@ -1,5 +1,6 @@
 //! Pure-Rust Minecraft NBT (Named Binary Tag) reader/writer for singleplayer level.dat.
 
+use crate::security::copy_limited;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -245,9 +246,8 @@ fn write_payload(out: &mut Vec<u8>, tag: &NbtTag) {
 pub fn load_nbt_file(path: &Path) -> Result<(String, NbtTag), String> {
     let raw = fs::read(path).map_err(|e| format!("Lecture level.dat impossible : {e}"))?;
     let data = if raw.len() >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
-        let mut dec = GzDecoder::new(&raw[..]);
         let mut out = Vec::new();
-        dec.read_to_end(&mut out)
+        copy_limited(GzDecoder::new(&raw[..]), &mut out, 64 * 1024 * 1024)
             .map_err(|e| format!("Décompression GZip NBT impossible : {e}"))?;
         out
     } else {

@@ -1,13 +1,15 @@
 //! Security utilities: Windows DPAPI token encryption, URL allowlisting, JAR scanner & log redaction.
 
 use base64::Engine;
+use regex::bytes::RegexSet;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use url::Url;
+use zip::ZipArchive;
 
 pub const DPAPI_PREFIX: &str = "dpapi:";
 
@@ -34,15 +36,21 @@ pub const TRUSTED_DOWNLOAD_HOSTS: &[&str] = &[
     "github.com",
 ];
 
-const JAR_SUSPICIOUS_RULES: &[(&[u8], &str)] = &[
-    (b"discord.com/api/webhooks", "Contient une URL de Webhook Discord"),
-    (b"discordapp.com/api/webhooks", "Contient une URL de Webhook Discord"),
-    (b"launcher_accounts.json", "Tente d'accéder à launcher_accounts.json"),
-    (b"feather/accounts.json", "Tente d'accéder aux comptes Feather"),
-    (b"lunarclient/settings/game/accounts.json", "Tente d'accéder aux comptes Lunar"),
-    (b"powershell.exe", "Contient une référence à powershell.exe"),
-    (b"cmd.exe /c", "Contient une commande cmd.exe /c"),
+const JAR_SUSPICIOUS_RULES: &[(&str, &str)] = &[
+    ("discord.com/api/webhooks", "Contient une URL de Webhook Discord"),
+    ("discordapp.com/api/webhooks", "Contient une URL de Webhook Discord"),
+    ("launcher_accounts.json", "Tente d'accéder à launcher_accounts.json"),
+    ("feather/accounts.json", "Tente d'accéder aux comptes Feather"),
+    ("lunarclient/settings/game/accounts.json", "Tente d'accéder aux comptes Lunar"),
+    ("powershell.exe", "Contient une référence à powershell.exe"),
+    ("cmd.exe /c", "Contient une commande cmd.exe /c"),
 ];
+
+/// Largest description file (`fabric.mod.json`, `mods.toml`...) read from a mod.
+pub const MAX_MOD_METADATA_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_SCANNED_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_SCANNED_JAR_BYTES: u64 = 1024 * 1024 * 1024;
+const OVERSIZED_JAR: &str = "Contient des fichiers anormalement gros une fois décompressés";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JarScanResult {
@@ -186,11 +194,34 @@ pub fn safe_relative_path(raw: &str) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
-fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() {
-        return true;
+/// Copy `src` and fail once it gives more than `max` bytes. A tiny archive can unpack to
+/// hundreds of gigabytes, and the size it announces can be false.
+pub fn copy_limited(src: impl Read, dst: &mut impl Write, max: u64) -> std::io::Result<u64> {
+    let copied = std::io::copy(&mut src.take(max.saturating_add(1)), dst)?;
+    if copied > max {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "contenu trop gros une fois décompressé",
+        ));
     }
-    haystack.windows(needle.len()).any(|w| w == needle)
+    Ok(copied)
+}
+
+/// Refuse an archive announcing more than `max` bytes, before anything is written.
+pub fn check_unpacked_size(zf: &mut ZipArchive<File>, max: u64) -> Result<(), String> {
+    let mut total = 0u64;
+    for i in 0..zf.len() {
+        let entry = zf.by_index(i).map_err(|e| e.to_string())?;
+        total = total.saturating_add(entry.size());
+    }
+    if total > max {
+        return Err(format!(
+            "Archive refusée : trop grosse une fois décompressée ({} Mo, maximum {} Mo).",
+            total / (1024 * 1024),
+            max / (1024 * 1024)
+        ));
+    }
+    Ok(())
 }
 
 /// Scan a mod .jar archive for common token-stealer / suspicious bytecode strings.
@@ -208,13 +239,24 @@ pub fn scan_mod_jar(jar_path: &Path) -> JarScanResult {
         };
     }
 
+    static RULES: OnceLock<RegexSet> = OnceLock::new();
+    let rules = RULES.get_or_init(|| {
+        RegexSet::new(JAR_SUSPICIOUS_RULES.iter().map(|(text, _)| regex::escape(text))).unwrap()
+    });
+
     let mut findings: Vec<String> = Vec::new();
+    let mut add = |reason: &str| {
+        if !findings.iter().any(|f| f == reason) {
+            findings.push(reason.to_string());
+        }
+    };
+    let mut scanned = 0u64;
     match File::open(jar_path).and_then(|f| {
-        zip::ZipArchive::new(f).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        ZipArchive::new(f).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }) {
         Ok(mut archive) => {
             for i in 0..archive.len() {
-                let Ok(mut entry) = archive.by_index(i) else {
+                let Ok(entry) = archive.by_index(i) else {
                     continue;
                 };
                 let name = entry.name().to_string();
@@ -225,20 +267,21 @@ pub fn scan_mod_jar(jar_path: &Path) -> JarScanResult {
                     continue;
                 }
                 let mut data = Vec::new();
-                if entry.read_to_end(&mut data).is_err() {
+                if entry.take(MAX_SCANNED_ENTRY_BYTES + 1).read_to_end(&mut data).is_err() {
                     continue;
                 }
-                for (pattern, reason) in JAR_SUSPICIOUS_RULES {
-                    if contains_subslice(&data, pattern)
-                        && !findings.iter().any(|f| f == *reason)
-                    {
-                        findings.push((*reason).to_string());
-                    }
+                for rule in rules.matches(&data) {
+                    add(JAR_SUSPICIOUS_RULES[rule].1);
+                }
+                scanned += data.len() as u64;
+                if data.len() as u64 > MAX_SCANNED_ENTRY_BYTES || scanned > MAX_SCANNED_JAR_BYTES {
+                    add(OVERSIZED_JAR);
+                    break;
                 }
             }
         }
         Err(_) => {
-            findings.push("Archive JAR corrompue ou invalide".to_string());
+            add("Archive JAR corrompue ou invalide");
         }
     }
 

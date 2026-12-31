@@ -1,12 +1,13 @@
 //! Local Discord-style user profile manager (custom avatar/banner images, status, tag, bio).
 
+use crate::security::is_safe_filename;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ALLOWED_IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+pub const ALLOWED_IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const VALID_STATUSES: &[&str] = &["online", "idle", "dnd", "offline"];
 
@@ -72,12 +73,19 @@ impl UserProfileManager {
         let Ok(raw_text) = fs::read_to_string(&self.meta_file) else {
             return;
         };
-        if let Ok(mut parsed) = serde_json::from_str::<ProfileData>(&raw_text) {
-            if !VALID_STATUSES.contains(&parsed.status.as_str()) {
-                parsed.status = "online".to_string();
-            }
-            self.data = parsed;
-        }
+        let Ok(saved) = serde_json::from_str::<Map<String, Value>>(&raw_text) else {
+            return;
+        };
+        // The file can come from a shared `.kzprofile`: same checks as for typed values.
+        self.apply(&saved);
+        let image = |key: &str| {
+            let name = saved.get(key).and_then(|v| v.as_str()).unwrap_or("");
+            let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            let ok = is_safe_filename(name) && ALLOWED_IMAGE_EXTS.contains(&ext.as_str());
+            if ok { name.to_string() } else { String::new() }
+        };
+        self.data.avatar_file = image("avatar_file");
+        self.data.banner_file = image("banner_file");
     }
 
     pub fn save(&self) {
@@ -95,7 +103,7 @@ impl UserProfileManager {
             return String::new();
         };
         let target = self.profile_dir.join(name);
-        if !target.is_file() {
+        if !fs::metadata(&target).is_ok_and(|m| m.is_file() && m.len() <= MAX_IMAGE_BYTES) {
             return String::new();
         }
         let Ok(raw) = fs::read(&target) else {
@@ -123,6 +131,12 @@ impl UserProfileManager {
     }
 
     pub fn update_profile(&mut self, updates: &Map<String, Value>) -> Value {
+        self.apply(updates);
+        self.save();
+        self.get_profile()
+    }
+
+    fn apply(&mut self, updates: &Map<String, Value>) {
         if let Some(v) = updates.get("display_name").and_then(|v| v.as_str()) {
             self.data.display_name = v.trim().chars().take(32).collect();
         }
@@ -137,7 +151,7 @@ impl UserProfileManager {
         }
         if let Some(v) = updates.get("banner_color").and_then(|v| v.as_str()) {
             let col = v.trim();
-            if col.starts_with('#') && col.len() == 7 {
+            if col.len() == 7 && col.starts_with('#') && col[1..].chars().all(|c| c.is_ascii_hexdigit()) {
                 self.data.banner_color = col.to_ascii_lowercase();
             }
         }
@@ -146,8 +160,6 @@ impl UserProfileManager {
                 self.data.status = v.to_string();
             }
         }
-        self.save();
-        self.get_profile()
     }
 
     pub fn set_image_from_file(&mut self, kind: &str, source_path: &Path) -> Result<Value, String> {

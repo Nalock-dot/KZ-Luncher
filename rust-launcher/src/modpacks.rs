@@ -3,7 +3,10 @@
 use crate::instances::{GameInstance, InstanceManager};
 use crate::modrinth::{get_best_project_version, lookup_files_by_sha1};
 use crate::mojang::{compute_file_sha1, download_file, ProgressCb};
-use crate::security::{is_safe_filename, safe_relative_path, validate_download_url};
+use crate::security::{
+    check_unpacked_size, copy_limited, is_safe_filename, safe_relative_path, scan_mod_jar,
+    validate_download_url, JarScanResult,
+};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -14,6 +17,9 @@ use std::sync::{Arc, Mutex};
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+const MAX_PACK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_INDEX_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Destination of an `overrides/` entry relative to the game folder, `None` for folder entries.
 fn override_path(member: &str, strip_prefix: &str) -> Result<Option<PathBuf>, String> {
@@ -34,18 +40,47 @@ fn safe_extract_member(
     member: &str,
     target_root: &Path,
     strip_prefix: &str,
-) -> Result<(), String> {
+    max_bytes: u64,
+) -> Result<u64, String> {
     let Some(rel) = override_path(member, strip_prefix)? else {
-        return Ok(());
+        return Ok(0);
     };
     let dest = target_root.join(rel);
     if let Some(p) = dest.parent() {
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
-    let mut src = zf.by_name(member).map_err(|e| e.to_string())?;
+    let src = zf.by_name(member).map_err(|e| e.to_string())?;
     let mut dst = File::create(&dest).map_err(|e| e.to_string())?;
-    std::io::copy(&mut src, &mut dst).map_err(|e| e.to_string())?;
-    Ok(())
+    copy_limited(src, &mut dst, max_bytes).map_err(|e| format!("{member} : {e}"))
+}
+
+/// Suspicious mods of a freshly installed pack. A pack can ship any `.jar`, not only files
+/// published on Modrinth.
+fn scan_pack_jars(game_dir: &Path) -> Vec<JarScanResult> {
+    let jars: Vec<PathBuf> = WalkDir::new(game_dir)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.into_path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar")))
+        .collect();
+    let next = AtomicUsize::new(0);
+    let alerts = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..8usize.min(jars.len()) {
+            s.spawn(|| {
+                while let Some(jar) = jars.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let scan = scan_mod_jar(jar);
+                    if !scan.safe {
+                        alerts.lock().unwrap().push(scan);
+                    }
+                }
+            });
+        }
+    });
+    let mut alerts = alerts.into_inner().unwrap();
+    alerts.sort_by(|a, b| a.filename.cmp(&b.filename));
+    alerts
 }
 
 pub fn install_mrpack_file(
@@ -63,10 +98,11 @@ pub fn install_mrpack_file(
 
     let mut index_str = String::new();
     {
-        let mut idx_entry = zf
+        let idx_entry = zf
             .by_name("modrinth.index.json")
             .map_err(|_| "Archive .mrpack invalide (modrinth.index.json manquant).".to_string())?;
         idx_entry
+            .take(MAX_INDEX_BYTES)
             .read_to_string(&mut index_str)
             .map_err(|e| e.to_string())?;
     }
@@ -116,6 +152,7 @@ pub fn install_mrpack_file(
 
     // Validate everything the pack wants to write before creating anything on disk:
     // a rejected pack must leave no instance behind.
+    check_unpacked_size(&mut zf, MAX_PACK_BYTES)?;
     if !is_safe_filename(mc_version) || (!loader_version.is_empty() && !is_safe_filename(loader_version)) {
         return Err("Version Minecraft ou loader invalide dans le modpack.".to_string());
     }
@@ -157,7 +194,7 @@ pub fn install_mrpack_file(
         }
     }
 
-    let created = instances.create_instance(
+    let mut created = instances.create_instance(
         &pack_name,
         mc_version,
         loader,
@@ -170,7 +207,31 @@ pub fn install_mrpack_file(
     let inst_id = created
         .get("id")
         .and_then(|v| v.as_str())
-        .ok_or("ID instance manquant")?;
+        .ok_or("ID instance manquant")?
+        .to_string();
+    match fill_pack_instance(&mut zf, &member_names, planned, &pack_name, instances, &inst_id, progress_cb) {
+        Ok(alerts) => {
+            created["security_alerts"] = json!(alerts);
+            Ok(created)
+        }
+        Err(e) => {
+            // Half a modpack does not start: do not leave it in the list.
+            instances.delete_instance(&inst_id);
+            Err(e)
+        }
+    }
+}
+
+/// Download and unpack a validated pack into its new instance, then return its suspicious mods.
+fn fill_pack_instance(
+    zf: &mut ZipArchive<File>,
+    member_names: &[String],
+    planned: Vec<(String, PathBuf, Option<String>)>,
+    pack_name: &str,
+    instances: &InstanceManager,
+    inst_id: &str,
+    progress_cb: Option<ProgressCb<'_>>,
+) -> Result<Vec<JarScanResult>, String> {
     let game_dir = instances.instance_game_dir(inst_id);
     let manifest = instances
         .get_instance(inst_id)
@@ -202,7 +263,6 @@ pub fn install_mrpack_file(
                 let next_idx = Arc::clone(&next_idx);
                 let completed = Arc::clone(&completed);
                 let first_err = Arc::clone(&first_err);
-                let pack_name_ref = pack_name.as_str();
                 s.spawn(move || loop {
                     if first_err.lock().map(|g| g.is_some()).unwrap_or(false) {
                         return;
@@ -218,7 +278,7 @@ pub fn install_mrpack_file(
                             if let Some(cb) = progress_cb {
                                 let fname = path.file_name().unwrap_or_default().to_string_lossy();
                                 cb(
-                                    &format!("Modpack {pack_name_ref} ({done}/{total}) : {fname}"),
+                                    &format!("Modpack {pack_name} ({done}/{total}) : {fname}"),
                                     done,
                                     total,
                                 );
@@ -248,17 +308,21 @@ pub fn install_mrpack_file(
             total.max(1),
         );
     }
+    let mut remaining = MAX_PACK_BYTES;
     for member in member_names {
-        if member.starts_with("overrides/") {
-            safe_extract_member(&mut zf, &member, &game_dir, "overrides/")?;
-        } else if member.starts_with("client-overrides/") {
-            safe_extract_member(&mut zf, &member, &game_dir, "client-overrides/")?;
+        for prefix in ["overrides/", "client-overrides/"] {
+            if member.starts_with(prefix) {
+                remaining -= safe_extract_member(zf, member, &game_dir, prefix, remaining)?;
+            }
         }
     }
     // A pack may ship its own `instance.json`: the launcher's version always wins.
     instances.save_instance(&manifest)?;
 
-    Ok(created)
+    if let Some(cb) = progress_cb {
+        cb(&format!("Analyse des mods ({pack_name})..."), total.max(1), total.max(1));
+    }
+    Ok(scan_pack_jars(&game_dir))
 }
 
 pub fn install_modrinth_modpack(

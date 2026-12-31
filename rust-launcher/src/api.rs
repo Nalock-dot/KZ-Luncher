@@ -26,8 +26,10 @@ use crate::news::{
     fetch_trending_mods_news, fetch_youtube_videos,
 };
 use crate::optimizer::{apply_performance_profile, performance_profiles_summary};
-use crate::profile::UserProfileManager;
-use crate::security::{redact_sensitive_text, safe_relative_path, scan_mod_jar};
+use crate::profile::{UserProfileManager, ALLOWED_IMAGE_EXTS};
+use crate::security::{
+    check_unpacked_size, copy_limited, is_safe_filename, redact_sensitive_text, scan_mod_jar, MAX_MOD_METADATA_BYTES,
+};
 use crate::server_ping::ping_servers_batch;
 use crate::shell::{open_folder, open_url};
 use crate::shortcuts::create_instance_desktop_shortcut;
@@ -79,6 +81,25 @@ const PROFILE_IMPORT_KEYS: &[&str] = &[
     "sync_global_options",
     "saved_servers",
 ];
+
+const MAX_PROFILE_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Files a `.kzprofile` may write in the launcher folder, besides its settings.
+fn is_profile_file(name: &str) -> bool {
+    if matches!(name, "cosmetics.json" | "global_options.txt") {
+        return true;
+    }
+    let Some((folder, file)) = name.split_once('/') else {
+        return false;
+    };
+    let ext = file.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    is_safe_filename(file)
+        && match folder {
+            "skins" => file == "wardrobe.json" || ext == "png",
+            "profile" => file == "profile.json" || ALLOWED_IMAGE_EXTS.contains(&ext.as_str()),
+            _ => false,
+        }
+}
 
 /// Accounts as the interface sees them: the Microsoft and Minecraft tokens stay in the launcher.
 fn public_account<T: serde::Serialize>(account: T) -> Value {
@@ -1669,9 +1690,9 @@ impl LauncherApi {
                 if sub == "mods" && name.ends_with(".jar") {
                     if let Ok(file) = File::open(&p) {
                         if let Ok(mut zf) = ZipArchive::new(file) {
-                            if let Ok(mut f) = zf.by_name("fabric.mod.json") {
+                            if let Ok(f) = zf.by_name("fabric.mod.json") {
                                 let mut buf = String::new();
-                                if f.read_to_string(&mut buf).is_ok() {
+                                if f.take(MAX_MOD_METADATA_BYTES).read_to_string(&mut buf).is_ok() {
                                     if let Ok(v) = serde_json::from_str::<Value>(&buf) {
                                         if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
                                             let low = id.to_ascii_lowercase();
@@ -1932,7 +1953,7 @@ impl LauncherApi {
                 count += 1;
             }
         }
-        for rel in ["cosmetics.json", "profile.json", "global_options.txt"] {
+        for rel in ["cosmetics.json", "global_options.txt"] {
             let p = root_dir.join(rel);
             if p.is_file() {
                 if let Ok(raw) = fs::read(&p) {
@@ -1942,12 +1963,14 @@ impl LauncherApi {
                 }
             }
         }
-        let skins_dir = root_dir.join("skins");
-        if skins_dir.is_dir() {
-            for e in walkdir::WalkDir::new(&skins_dir).into_iter().flatten() {
+        for folder in ["skins", "profile"] {
+            for e in walkdir::WalkDir::new(root_dir.join(folder)).into_iter().flatten() {
                 if e.file_type().is_file() {
                     if let Ok(rel) = e.path().strip_prefix(&root_dir) {
                         let arc = rel.to_string_lossy().replace('\\', "/");
+                        if !is_profile_file(&arc) {
+                            continue;
+                        }
                         if let Ok(raw) = fs::read(e.path()) {
                             if zf.start_file(arc, opts).is_ok() && zf.write_all(&raw).is_ok() {
                                 count += 1;
@@ -1966,17 +1989,16 @@ impl LauncherApi {
         let root_dir = self.config.lock().unwrap().root_dir.clone();
         let file = File::open(src).map_err(|e| e.to_string())?;
         let mut zf = ZipArchive::new(file).map_err(|e| format!("Archive .kzprofile invalide : {e}"))?;
+        check_unpacked_size(&mut zf, MAX_PROFILE_ARCHIVE_BYTES)?;
+        let mut remaining = MAX_PROFILE_ARCHIVE_BYTES;
         let mut restored = 0usize;
 
         for i in 0..zf.len() {
-            let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
+            let entry = zf.by_index(i).map_err(|e| e.to_string())?;
             let name = entry.name().to_string();
-            if name.ends_with('/') || safe_relative_path(&name).is_none() {
-                continue;
-            }
             if name == "settings.json" {
                 let mut txt = String::new();
-                if entry.read_to_string(&mut txt).is_ok() {
+                if entry.take(MAX_MOD_METADATA_BYTES).read_to_string(&mut txt).is_ok() {
                     if let Ok(mut map) = serde_json::from_str::<Map<String, Value>>(&txt) {
                         // A profile can come from someone else: only take preferences, never
                         // what decides which program runs or where the launcher connects.
@@ -1985,17 +2007,15 @@ impl LauncherApi {
                         restored += 1;
                     }
                 }
-            } else if matches!(name.as_str(), "cosmetics.json" | "profile.json" | "global_options.txt")
-                || name.starts_with("skins/")
-            {
+            } else if is_profile_file(&name) {
                 let target = root_dir.join(&name);
                 if let Some(p) = target.parent() {
                     let _ = fs::create_dir_all(p);
                 }
                 if let Ok(mut dst) = File::create(&target) {
-                    if std::io::copy(&mut entry, &mut dst).is_ok() {
-                        restored += 1;
-                    }
+                    remaining -= copy_limited(entry, &mut dst, remaining)
+                        .map_err(|e| format!("Profil abîmé ({name}) : {e}"))?;
+                    restored += 1;
                 }
             }
         }

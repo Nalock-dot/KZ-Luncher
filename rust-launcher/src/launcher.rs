@@ -15,6 +15,7 @@ use crate::mojang::{
     ProgressCb,
 };
 use crate::optimizer::{compute_optimal_jvm_args, ensure_stream_compatible_config};
+use crate::security::MAX_MOD_METADATA_BYTES;
 use crate::process_tree::{process_tree, request_close, terminate};
 use crate::profile::UserProfileManager;
 use crate::server_ping::parse_server_address;
@@ -556,9 +557,9 @@ pub fn preflight_fabric_dependencies(
         }
         let Ok(file) = File::open(&p) else { continue };
         let Ok(mut zf) = ZipArchive::new(file) else { continue };
-        let Ok(mut f) = zf.by_name("fabric.mod.json") else { continue };
+        let Ok(f) = zf.by_name("fabric.mod.json") else { continue };
         let mut buf = String::new();
-        if f.read_to_string(&mut buf).is_err() {
+        if f.take(MAX_MOD_METADATA_BYTES).read_to_string(&mut buf).is_err() {
             continue;
         }
         let Ok(meta) = serde_json::from_str::<Value>(&buf) else { continue };
@@ -625,9 +626,9 @@ pub fn detect_mod_conflicts(game_dir: &Path) -> Vec<Value> {
         let mut mod_id = String::new();
         if let Ok(file) = File::open(&p) {
             if let Ok(mut zf) = ZipArchive::new(file) {
-                if let Ok(mut f) = zf.by_name("fabric.mod.json") {
+                if let Ok(f) = zf.by_name("fabric.mod.json") {
                     let mut buf = String::new();
-                    if f.read_to_string(&mut buf).is_ok() {
+                    if f.take(MAX_MOD_METADATA_BYTES).read_to_string(&mut buf).is_ok() {
                         if let Ok(v) = serde_json::from_str::<Value>(&buf) {
                             if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
                                 mod_id = id.to_ascii_lowercase();

@@ -3013,6 +3013,7 @@ window.onBackendEvent = (eventName, payload) => {
     state.settings.active_instance_id = payload.instance.id;
     renderAll();
     showToast(`Modpack "${payload.instance.name}" prêt !`, "success");
+    warnAboutPackMods(payload.instance);
   } else if (eventName === "ms_login_success") {
     state.accounts = payload.accounts;
     state.activeAccount = payload.active_account;
@@ -3024,6 +3025,21 @@ window.onBackendEvent = (eventName, payload) => {
     document.getElementById("ms-device-status").textContent = `Erreur : ${payload.message}`;
   }
 };
+
+/** A modpack can contain any mod: say which ones look suspicious before the first launch. */
+async function warnAboutPackMods(inst) {
+  const alerts = inst.security_alerts || [];
+  if (!alerts.length) return;
+  const shown = alerts.slice(0, 3).map((a) => `${a.filename} (${a.findings[0]})`).join(" ; ");
+  const more = alerts.length > 3 ? ` ; et ${alerts.length - 3} autre(s)` : "";
+  const openMods = await askConfirm({
+    title: `${alerts.length} mod(s) suspect(s) dans « ${inst.name} »`,
+    text: `${shown}${more}. Un mod peut agir sur tout ton PC. Ne lance ce modpack que si tu fais confiance à son auteur.`,
+    okLabel: "Voir les mods",
+    danger: false,
+  });
+  if (openMods) window.openInstanceMods(inst.id, inst.name);
+}
 
 /* ==================== ASYNC INITIAL LOADERS ==================== */
 async function refreshServers() {
@@ -3501,7 +3517,7 @@ function setupEvents() {
       document.getElementById("launch-progress-wrap").classList.remove("hidden");
       await api().optimize_instance(inst.id, "stream", false);
     } else if (actionId === "open_mods" && inst) {
-      openInstanceDetail(inst.id);
+      openInstanceMods(inst.id);
     } else if (actionId === "verify_files" && inst) {
       document.getElementById("launch-progress-wrap").classList.remove("hidden");
       updateGlobalStatus("busy", "Vérification SHA-1...");

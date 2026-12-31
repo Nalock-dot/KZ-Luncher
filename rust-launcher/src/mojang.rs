@@ -15,6 +15,7 @@ pub const VERSION_MANIFEST_URL: &str =
     "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 pub const RESOURCES_BASE_URL: &str = "https://resources.download.minecraft.net";
 const MANIFEST_CACHE_TTL_SECS: u64 = 1800;
+const MAX_DOWNLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 pub type ProgressCb<'a> = &'a (dyn Fn(&str, usize, usize) + Send + Sync);
 
@@ -142,6 +143,11 @@ pub fn download_file(
                     }
                     out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
                     written += n as u64;
+                    if written > MAX_DOWNLOAD_BYTES {
+                        drop(out);
+                        let _ = fs::remove_file(&tmp_path);
+                        return Err(format!("Fichier trop gros refusé ({url})"));
+                    }
                 }
                 drop(out);
                 fs::rename(&tmp_path, dest).map_err(|e| e.to_string())?;
