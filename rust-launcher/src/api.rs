@@ -109,6 +109,8 @@ pub struct LauncherApi {
     pub game_running: AtomicBool,
     pub is_maximized: AtomicBool,
     pub auto_launch_instance: String,
+    /// Instance shown on screen while files are dragged over the window, empty for the active one.
+    drop_target: Mutex<String>,
     log_buffer: Mutex<Vec<String>>,
     log_flusher_running: AtomicBool,
     event_sink: EventSink,
@@ -137,6 +139,14 @@ fn arg_map(args: &[Value], idx: usize) -> Map<String, Value> {
         .and_then(|v| v.as_object())
         .cloned()
         .unwrap_or_default()
+}
+
+/// Mods do nothing without a loader: refuse them instead of installing a file for another loader.
+fn require_mod_loader(loader: &str, project_type: &str) -> Result<(), String> {
+    if loader == "vanilla" && project_type == "mod" {
+        return Err("Cette instance est en Vanilla : passe-la en Fabric pour utiliser des mods.".to_string());
+    }
+    Ok(())
 }
 
 impl LauncherApi {
@@ -178,6 +188,7 @@ impl LauncherApi {
             game_running: AtomicBool::new(false),
             is_maximized: AtomicBool::new(false),
             auto_launch_instance,
+            drop_target: Mutex::new(String::new()),
             log_buffer: Mutex::new(Vec::new()),
             log_flusher_running: AtomicBool::new(false),
             event_sink,
@@ -590,7 +601,9 @@ impl LauncherApi {
             }
             "delete_instance" => {
                 let instance_id = arg_str(args, 0, "");
-                self.instances.delete_instance(&instance_id);
+                if !self.instances.delete_instance(&instance_id) {
+                    return Err("Suppression impossible : ferme Minecraft et les fichiers ouverts de cette instance, puis réessaie.".to_string());
+                }
                 let list = self.instances.list_instances();
                 let mut cfg = self.config.lock().unwrap();
                 if cfg.settings.active_instance_id == instance_id {
@@ -636,6 +649,10 @@ impl LauncherApi {
             }
 
             // --- Mods ---
+            "set_drop_target" => {
+                *self.drop_target.lock().unwrap() = arg_str(args, 0, "");
+                Ok(Value::Null)
+            }
             "list_instance_mods" => {
                 let instance_id = arg_str(args, 0, "");
                 Ok(Value::Array(self.instances.list_installed_mods(&instance_id)))
@@ -704,7 +721,9 @@ impl LauncherApi {
             "delete_world" => {
                 let instance_id = arg_str(args, 0, "");
                 let world_folder = arg_str(args, 1, "");
-                self.instances.delete_world(&instance_id, &world_folder);
+                if !self.instances.delete_world(&instance_id, &world_folder) {
+                    return Err("Suppression impossible : ce monde est peut-être ouvert dans Minecraft.".to_string());
+                }
                 Ok(Value::Array(self.instances.list_worlds(&instance_id)))
             }
             "get_world_cheats" => {
@@ -1002,6 +1021,7 @@ impl LauncherApi {
                     .instances
                     .get_instance(&instance_id)
                     .ok_or("Instance introuvable")?;
+                require_mod_loader(&inst.loader, &project_type)?;
                 let gdir = self.instances.instance_game_dir(&instance_id);
                 let mut visited = HashSet::new();
                 install_project_to_instance(
@@ -1029,6 +1049,7 @@ impl LauncherApi {
                     .instances
                     .get_instance(&instance_id)
                     .ok_or("Instance introuvable")?;
+                require_mod_loader(&inst.loader, &project_type)?;
                 let gdir = self.instances.instance_game_dir(&instance_id);
                 install_specific_version(
                     &version_id,
@@ -1383,7 +1404,7 @@ impl LauncherApi {
                 self.import_kz_profile_from(&src)
             }
             "stop_game" => {
-                let stopped = self.tracker.stop_game();
+                let stopped = self.tracker.stop_game(std::time::Duration::from_secs(10));
                 Ok(json!({ "stopped": stopped }))
             }
 
@@ -1701,6 +1722,12 @@ impl LauncherApi {
     }
 
     /// Classify and import files dropped directly onto the KZ-Luncher window (.mrpack, .jar, .zip, .png).
+    /// Instance that files dropped on the window go to, `None` for the active one.
+    pub fn drop_target(&self) -> Option<String> {
+        let id = self.drop_target.lock().unwrap().clone();
+        self.instances.get_instance(&id).map(|inst| inst.id)
+    }
+
     pub fn import_dropped_paths(
         self: &Arc<Self>,
         paths: Vec<PathBuf>,
@@ -1715,6 +1742,12 @@ impl LauncherApi {
                 .clone()
         });
         let gdir = self.instances.instance_game_dir(&active_id);
+        let vanilla_target = self
+            .instances
+            .get_instance(&active_id)
+            .filter(|inst| inst.loader == "vanilla")
+            .map(|inst| inst.name);
+        let mut notices: Vec<String> = Vec::new();
         let mut imported: Vec<Value> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
         let mut warnings: Vec<String> = Vec::new();
@@ -1776,6 +1809,11 @@ impl LauncherApi {
                                 warnings.push(format!(
                                     "{fname} : {}",
                                     scan.findings.first().cloned().unwrap_or_default()
+                                ));
+                            }
+                            if let Some(name) = &vanilla_target {
+                                notices.push(format!(
+                                    "« {name} » est en Vanilla : {fname} ne fonctionnera pas tant que l'instance n'est pas passée en Fabric (Modifier & Logo)."
                                 ));
                             }
                             imported.push(json!({"kind": "mod", "filename": fname}));
@@ -1852,6 +1890,7 @@ impl LauncherApi {
             "instance_id": active_id,
             "imported": imported,
             "warnings": warnings,
+            "notices": notices,
             "errors": errors,
             "instances": self.instances.list_instances(),
             "skins": self.skins.lock().unwrap().list_skins(),

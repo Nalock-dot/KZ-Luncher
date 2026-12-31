@@ -172,6 +172,9 @@ pub fn install_mrpack_file(
         .and_then(|v| v.as_str())
         .ok_or("ID instance manquant")?;
     let game_dir = instances.instance_game_dir(inst_id);
+    let manifest = instances
+        .get_instance(inst_id)
+        .ok_or("Instance introuvable après sa création.")?;
 
     let tasks: Vec<(String, PathBuf, Option<String>)> = planned
         .into_iter()
@@ -252,6 +255,8 @@ pub fn install_mrpack_file(
             safe_extract_member(&mut zf, &member, &game_dir, "client-overrides/")?;
         }
     }
+    // A pack may ship its own `instance.json`: the launcher's version always wins.
+    instances.save_instance(&manifest)?;
 
     Ok(created)
 }

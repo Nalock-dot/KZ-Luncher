@@ -15,6 +15,7 @@ pub mod mojang;
 pub mod nbt;
 pub mod news;
 pub mod optimizer;
+pub mod process_tree;
 pub mod profile;
 pub mod security;
 pub mod server_ping;

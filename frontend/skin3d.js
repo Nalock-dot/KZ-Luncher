@@ -424,6 +424,25 @@
     return c.toDataURL("image/png");
   }
 
+  // Light on each side of a box, same values as the .mc3d-* filters in styles.css.
+  const FACE_LIGHT = { top: 1.06, left: 0.86, right: 0.86, back: 0.78, bottom: 0.68 };
+
+  /** Draw the light into the texture: a live CSS filter would be recomputed at every frame. */
+  function bakeLight(face, url, light) {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext("2d");
+      ctx.filter = `brightness(${light})`;
+      ctx.drawImage(img, 0, 0);
+      face.style.backgroundImage = `url(${c.toDataURL("image/png")})`;
+      face.style.filter = "none";
+    };
+    img.src = url;
+  }
+
   function buildBox(wPx, hPx, dPx, faces, extraClass = "") {
     const box = document.createElement("div");
     box.className = `mc3d-box ${extraClass}`;
@@ -452,9 +471,12 @@
       if (faces[def.name]) {
         if (faces[def.name].startsWith("data:")) {
           face.style.backgroundImage = `url(${faces[def.name]})`;
+          if (FACE_LIGHT[def.name]) bakeLight(face, faces[def.name], FACE_LIGHT[def.name]);
         } else {
           face.style.background = faces[def.name];
         }
+      } else {
+        face.style.filter = "none";
       }
       box.appendChild(face);
     }
@@ -518,17 +540,41 @@
 
   const _skin3dInstances = new Set();
 
-  function _syncAllSkin3DLoops() {
-    _skin3dInstances.forEach((inst) => inst._syncLoop());
+  // One clock moves the characters and the endless CSS animations, which styles.css keeps paused.
+  const CLOCK_MS = 1000 / 30;
+  const CLOCK_STOPPERS = ["in-background", "in-game-paused", "fluid-mode"];
+  let _clock = null;
+  let _clockLast = 0;
+
+  function _tickClock() {
+    const now = performance.now();
+    const elapsed = Math.min(now - _clockLast, 100);
+    _clockLast = now;
+    _skin3dInstances.forEach((inst) => inst._advance(elapsed));
+    for (const anim of document.getAnimations()) {
+      if (anim instanceof CSSAnimation && anim.playState === "paused") {
+        anim.currentTime = (anim.currentTime || 0) + elapsed;
+      }
+    }
   }
 
-  document.addEventListener("visibilitychange", _syncAllSkin3DLoops);
-  if (typeof MutationObserver !== "undefined" && document.body) {
-    new MutationObserver(_syncAllSkin3DLoops).observe(document.body, {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
+  function _syncClock() {
+    const run = !document.hidden && !CLOCK_STOPPERS.some((c) => document.body.classList.contains(c));
+    if (run && _clock === null) {
+      _clockLast = performance.now();
+      _clock = setInterval(_tickClock, CLOCK_MS);
+    } else if (!run && _clock !== null) {
+      clearInterval(_clock);
+      _clock = null;
+    }
   }
+
+  document.addEventListener("visibilitychange", _syncClock);
+  new MutationObserver(_syncClock).observe(document.body, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  _syncClock();
 
   class MinecraftSkin3D {
     constructor(container, opts = {}) {
@@ -548,7 +594,6 @@
       this.dragging = false;
       this.lastX = 0;
       this.lastY = 0;
-      this._raf = null;
 
       this.container.classList.add("mc3d-viewport");
       this.scene = document.createElement("div");
@@ -562,7 +607,6 @@
       _skin3dInstances.add(this);
       this._bindPointer();
       this._applyTransform();
-      this._syncLoop();
     }
 
     _bindPointer() {
@@ -657,36 +701,11 @@
       this._applyTransform();
     }
 
-    _canRunLoop() {
-      return (
-        this.autoRotate &&
-        !document.hidden &&
-        !document.body.classList.contains("in-game-paused") &&
-        !document.body.classList.contains("fluid-mode")
-      );
-    }
-
-    _syncLoop() {
-      if (!this._canRunLoop()) {
-        if (this._raf !== null) {
-          cancelAnimationFrame(this._raf);
-          this._raf = null;
-        }
-        return;
-      }
-      if (this._raf !== null) return;
-      const step = () => {
-        if (!this._canRunLoop()) {
-          this._raf = null;
-          return;
-        }
-        if (!this.dragging && this.container.offsetParent !== null) {
-          this.yaw = (this.yaw + 0.35) % 360;
-          this._applyTransform();
-        }
-        this._raf = requestAnimationFrame(step);
-      };
-      this._raf = requestAnimationFrame(step);
+    /** Turn the character: 21 degrees per second, whatever the screen's refresh rate. */
+    _advance(elapsedMs) {
+      if (!this.autoRotate || this.dragging || this.container.offsetParent === null) return;
+      this.yaw = (this.yaw + 0.021 * elapsedMs) % 360;
+      this._applyTransform();
     }
 
     setWalking(enabled) {
@@ -699,7 +718,6 @@
 
     setAutoRotate(enabled) {
       this.autoRotate = Boolean(enabled);
-      this._syncLoop();
     }
 
     resetView() {

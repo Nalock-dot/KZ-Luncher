@@ -71,6 +71,13 @@ fn copy_webview2_loader_dll(out_dir: &PathBuf) {
         }
     }
 
+    // The GNU build embeds the loader (src/webview2_loader.rs), so the exe starts on its own.
+    let embedded = found
+        .as_ref()
+        .is_some_and(|src| fs::copy(src, out_dir.join("WebView2Loader.dll")).is_ok());
+    if !embedded && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
+        panic!("WebView2Loader.dll introuvable dans le registre cargo (webview2-com-sys)");
+    }
     if let Some(src) = found {
         let dest = prof.join("WebView2Loader.dll");
         let _ = fs::copy(src, dest);
@@ -106,8 +113,8 @@ fn main() {
     let rc_content = format!(
         "1 ICON \"{}\"\n\
 1 VERSIONINFO\n\
-FILEVERSION 2,3,0,0\n\
-PRODUCTVERSION 2,3,0,0\n\
+FILEVERSION 2,3,1,0\n\
+PRODUCTVERSION 2,3,1,0\n\
 BEGIN\n\
   BLOCK \"StringFileInfo\"\n\
   BEGIN\n\
@@ -115,11 +122,11 @@ BEGIN\n\
     BEGIN\n\
       VALUE \"CompanyName\", \"K4ZOKU\"\n\
       VALUE \"FileDescription\", \"KZ-Luncher v2.3 - Native Rust Minecraft Launcher\"\n\
-      VALUE \"FileVersion\", \"2.3.0.0\"\n\
+      VALUE \"FileVersion\", \"2.3.1.0\"\n\
       VALUE \"InternalName\", \"KZ-Luncher\"\n\
       VALUE \"OriginalFilename\", \"KZ-Luncher.exe\"\n\
       VALUE \"ProductName\", \"KZ-Luncher\"\n\
-      VALUE \"ProductVersion\", \"2.3.0\"\n\
+      VALUE \"ProductVersion\", \"2.3.1\"\n\
     END\n\
   END\n\
   BLOCK \"VarFileInfo\"\n\

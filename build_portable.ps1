@@ -1,4 +1,4 @@
-﻿# Build KZ-Luncher v2.3 Native Rust Release + Portable ZIP package
+# Build KZ-Luncher v2.3 Native Rust Release + Portable ZIP package
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +16,7 @@ $Dll = Join-Path $RelDir "WebView2Loader.dll"
 $DistDir = Join-Path $Root "dist"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
-$ZipPath = Join-Path $DistDir "KZ-Luncher-v2.3-Windows-x64-Portable.zip"
+$ZipPath = Join-Path $DistDir "KZ-Luncher-v2.3.1-Windows-x64-Portable.zip"
 if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
 
 Write-Host "[2/2] Création du pack portable : $ZipPath" -ForegroundColor Cyan

@@ -1,7 +1,7 @@
 //! Multi-instance management, Fabric & Quilt loader integration, mods, worlds, packs & screenshots.
 
 use crate::http_util::get_json;
-use crate::nbt::{read_world_cheats, write_world_cheats};
+use crate::nbt::{is_world_locked, read_world_cheats, write_world_cheats};
 use crate::optimizer::merge_minecraft_options;
 use crate::security::{
     is_safe_filename, redact_sensitive_text, safe_relative_path, scan_mod_jar, JarScanResult,
@@ -341,11 +341,29 @@ impl InstanceManager {
     }
 
     fn instance_meta_path(&self, instance_id: &str) -> PathBuf {
-        self.instances_dir.join(instance_id).join("instance.json")
+        self.instance_game_dir(instance_id).join("instance.json")
     }
 
+    /// Folder of an instance. An id that is not a plain folder name maps to a folder that never
+    /// exists, so no caller can be led outside `instances/`.
     pub fn instance_game_dir(&self, instance_id: &str) -> PathBuf {
-        self.instances_dir.join(instance_id)
+        if is_valid_instance_id(instance_id) {
+            self.instances_dir.join(instance_id)
+        } else {
+            self.instances_dir.join("_identifiant-invalide")
+        }
+    }
+
+    /// Read `instance.json`. The id always comes from the folder name: the file itself can be
+    /// supplied by a modpack.
+    fn read_instance(&self, folder: &str) -> Option<GameInstance> {
+        if !is_valid_instance_id(folder) {
+            return None;
+        }
+        let txt = fs::read_to_string(self.instance_meta_path(folder)).ok()?;
+        let mut inst = serde_json::from_str::<GameInstance>(&txt).ok()?;
+        inst.id = folder.to_string();
+        Some(inst)
     }
 
     fn ensure_default_instance(&self) {
@@ -383,10 +401,7 @@ impl InstanceManager {
             .collect();
         dirs.sort();
         dirs.into_iter()
-            .filter_map(|d| {
-                let txt = fs::read_to_string(d.join("instance.json")).ok()?;
-                serde_json::from_str::<GameInstance>(&txt).ok()
-            })
+            .filter_map(|d| self.read_instance(d.file_name()?.to_str()?))
             .collect()
     }
 
@@ -460,11 +475,13 @@ impl InstanceManager {
     }
 
     pub fn get_instance(&self, instance_id: &str) -> Option<GameInstance> {
-        let txt = fs::read_to_string(self.instance_meta_path(instance_id)).ok()?;
-        serde_json::from_str::<GameInstance>(&txt).ok()
+        self.read_instance(instance_id)
     }
 
     pub fn save_instance(&self, inst: &GameInstance) -> Result<GameInstance, String> {
+        if !is_valid_instance_id(&inst.id) {
+            return Err(format!("Identifiant d'instance invalide : {}", inst.id));
+        }
         let game_dir = self.instance_game_dir(&inst.id);
         for sub in ["mods", "resourcepacks", "shaderpacks", "screenshots", "saves"] {
             let _ = fs::create_dir_all(game_dir.join(sub));
@@ -863,12 +880,10 @@ impl InstanceManager {
         if self.all_instances_raw().len() <= 1 {
             return false;
         }
-        let target = self.instance_game_dir(instance_id);
-        if target.exists() {
-            let _ = fs::remove_dir_all(&target);
-            return true;
+        if self.get_instance(instance_id).is_none() {
+            return false;
         }
-        false
+        fs::remove_dir_all(self.instance_game_dir(instance_id)).is_ok()
     }
 
     pub fn list_installed_mods(&self, instance_id: &str) -> Vec<Value> {
@@ -985,7 +1000,12 @@ impl InstanceManager {
         let backups_dir = game_dir.join("backups");
         fs::create_dir_all(&backups_dir).map_err(|e| e.to_string())?;
         let stamp = Local::now().format("%Y%m%d_%H%M%S");
-        let zip_name = format!("{world_folder}_{stamp}.zip");
+        let mut zip_name = format!("{world_folder}_{stamp}.zip");
+        let mut counter = 2usize;
+        while backups_dir.join(&zip_name).exists() {
+            zip_name = format!("{world_folder}_{stamp}_{counter}.zip");
+            counter += 1;
+        }
         let zip_path = backups_dir.join(&zip_name);
 
         let file = File::create(&zip_path).map_err(|e| e.to_string())?;
@@ -1023,7 +1043,7 @@ impl InstanceManager {
             return false;
         }
         let world_dir = self.instance_game_dir(instance_id).join("saves").join(world_folder);
-        world_dir.is_dir() && fs::remove_dir_all(world_dir).is_ok()
+        world_dir.is_dir() && !is_world_locked(&world_dir) && fs::remove_dir_all(world_dir).is_ok()
     }
 
     pub fn get_world_cheats(&self, instance_id: &str, world_folder: &str) -> Result<Value, String> {
@@ -1652,6 +1672,8 @@ impl InstanceManager {
         items.into_iter().map(|(_, v)| v).collect()
     }
 
+    /// Replace a world with its backup. The current world is first saved as a new backup, and put
+    /// back in place if the restoration fails.
     pub fn restore_world_backup(&self, instance_id: &str, backup_filename: &str) -> Result<Value, String> {
         if !is_safe_filename(backup_filename) || !backup_filename.to_ascii_lowercase().ends_with(".zip") {
             return Err("Nom de sauvegarde invalide.".to_string());
@@ -1666,29 +1688,95 @@ impl InstanceManager {
 
         let file = File::open(&zip_path).map_err(|e| e.to_string())?;
         let mut zf = ZipArchive::new(file).map_err(|e| format!("Archive ZIP invalide : {e}"))?;
-        let mut restored_files = 0usize;
+
+        // Worlds contained in the backup: top-level folders holding at least one file.
+        let mut worlds: Vec<String> = Vec::new();
         for i in 0..zf.len() {
-            let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
-            let name = entry.name().to_string();
-            let Some(rel) = safe_relative_path(&name) else {
+            let entry = zf.by_index(i).map_err(|e| e.to_string())?;
+            let Some(rel) = safe_relative_path(entry.name()) else {
                 continue;
             };
-            let target = saves_dir.join(rel);
-            if name.ends_with('/') {
-                let _ = fs::create_dir_all(&target);
-            } else {
-                if let Some(p) = target.parent() {
-                    let _ = fs::create_dir_all(p);
-                }
-                if let Ok(mut dst) = File::create(&target) {
-                    if std::io::copy(&mut entry, &mut dst).is_ok() {
-                        restored_files += 1;
-                    }
+            if rel.components().count() < 2 {
+                continue;
+            }
+            if let Some(world) = rel.iter().next().and_then(|s| s.to_str()) {
+                if !worlds.iter().any(|w| w.eq_ignore_ascii_case(world)) {
+                    worlds.push(world.to_string());
                 }
             }
         }
-        Ok(json!({ "restored_files": restored_files, "backup": backup_filename }))
+        if worlds.is_empty() {
+            return Err("Cette sauvegarde ne contient aucun monde.".to_string());
+        }
+        for world in &worlds {
+            if is_world_locked(&saves_dir.join(world)) {
+                return Err(format!("Le monde « {world} » est ouvert dans Minecraft. Ferme le jeu avant de le restaurer."));
+            }
+        }
+
+        let mut set_aside: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut safety_backups: Vec<String> = Vec::new();
+        let result = (|| -> Result<usize, String> {
+            for world in &worlds {
+                let current = saves_dir.join(world);
+                if !current.is_dir() {
+                    continue;
+                }
+                let saved = self.backup_world(instance_id, world)?;
+                safety_backups.push(saved["filename"].as_str().unwrap_or_default().to_string());
+                let aside = gdir.join("backups").join(format!(".remplace_{world}"));
+                let _ = fs::remove_dir_all(&aside);
+                fs::rename(&current, &aside)
+                    .map_err(|e| format!("Le monde « {world} » est utilisé par un autre programme : {e}"))?;
+                set_aside.push((current, aside));
+            }
+            let mut restored = 0usize;
+            for i in 0..zf.len() {
+                let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
+                let name = entry.name().to_string();
+                let Some(rel) = safe_relative_path(&name) else {
+                    continue;
+                };
+                let target = saves_dir.join(rel);
+                if name.ends_with('/') {
+                    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+                    continue;
+                }
+                if let Some(p) = target.parent() {
+                    fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                }
+                let mut dst = File::create(&target).map_err(|e| e.to_string())?;
+                std::io::copy(&mut entry, &mut dst).map_err(|e| format!("Sauvegarde abîmée ({name}) : {e}"))?;
+                restored += 1;
+            }
+            Ok(restored)
+        })();
+
+        match result {
+            Ok(restored_files) => {
+                for (_, aside) in &set_aside {
+                    let _ = fs::remove_dir_all(aside);
+                }
+                Ok(json!({
+                    "restored_files": restored_files,
+                    "backup": backup_filename,
+                    "safety_backups": safety_backups,
+                }))
+            }
+            Err(e) => {
+                for (current, aside) in &set_aside {
+                    let _ = fs::remove_dir_all(current);
+                    let _ = fs::rename(aside, current);
+                }
+                Err(e)
+            }
+        }
     }
+}
+
+/// True when an id is a plain folder name that Windows keeps as written.
+pub fn is_valid_instance_id(id: &str) -> bool {
+    is_safe_filename(id) && !id.ends_with(['.', ' '])
 }
 
 pub fn get_latest_fabric_loader(mc_version: &str) -> Result<String, String> {

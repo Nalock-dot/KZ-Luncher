@@ -15,6 +15,7 @@ use crate::mojang::{
     ProgressCb,
 };
 use crate::optimizer::{compute_optimal_jvm_args, ensure_stream_compatible_config};
+use crate::process_tree::{process_tree, request_close, terminate};
 use crate::profile::UserProfileManager;
 use crate::server_ping::parse_server_address;
 use chrono::Utc;
@@ -24,9 +25,9 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use zip::ZipArchive;
 
 /// Split a shell-style JVM argument string preserving quoted tokens.
@@ -472,23 +473,53 @@ pub fn get_process_memory_mb(pid: u32) -> u64 {
 pub struct ProcessTracker {
     pub active_pid: AtomicU32,
     pub active_child: Mutex<Option<Child>>,
+    /// Set when the player asked to stop the game: its exit is then not a crash.
+    pub stop_requested: AtomicBool,
 }
 
 impl ProcessTracker {
-    pub fn stop_game(&self) -> bool {
-        if let Ok(mut guard) = self.active_child.lock() {
-            if let Some(child) = guard.as_mut() {
-                let ok = child.kill().is_ok();
-                self.active_pid.store(0, Ordering::SeqCst);
-                return ok;
+    /// Close Minecraft's window so the world gets saved, then end whatever is still running after
+    /// `grace`. Java can run in a child of the process the launcher started.
+    pub fn stop_game(&self, grace: Duration) -> bool {
+        let pid = self.active_pid.load(Ordering::SeqCst);
+        if pid == 0 {
+            return false;
+        }
+        self.stop_requested.store(true, Ordering::SeqCst);
+
+        if request_close(&process_tree(pid)) {
+            let deadline = Instant::now() + grace;
+            while Instant::now() < deadline {
+                if self.active_pid.load(Ordering::SeqCst) != pid {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(100));
             }
         }
-        false
+
+        // Holding the child keeps its pid from being reused while the tree is listed.
+        let Ok(mut guard) = self.active_child.lock() else {
+            return false;
+        };
+        let Some(child) = guard.as_mut() else {
+            return self.active_pid.load(Ordering::SeqCst) != pid;
+        };
+        let children: Vec<u32> = process_tree(pid).into_iter().filter(|p| *p != pid).collect();
+        let children_ended = children.iter().fold(true, |ok, p| terminate(*p) && ok);
+        let root_ended = child.kill().is_ok();
+        children_ended && root_ended
     }
 
     pub fn memory_mb(&self) -> u64 {
         let pid = self.active_pid.load(Ordering::Relaxed);
-        get_process_memory_mb(pid)
+        if pid == 0 {
+            return 0;
+        }
+        process_tree(pid)
+            .into_iter()
+            .map(get_process_memory_mb)
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -869,10 +900,11 @@ pub fn prepare_and_spawn_minecraft(
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
-    tracker.active_pid.store(pid, Ordering::SeqCst);
+    tracker.stop_requested.store(false, Ordering::SeqCst);
     if let Ok(mut g) = tracker.active_child.lock() {
         *g = Some(child);
     }
+    tracker.active_pid.store(pid, Ordering::SeqCst);
 
     let inst_id_owned = instance.id.clone();
     let instances_clone = instances.clone();
@@ -938,7 +970,11 @@ pub fn prepare_and_spawn_minecraft(
             .lock()
             .map(|q| q.iter().cloned().collect())
             .unwrap_or_default();
-        let diagnosis = analyze_crash(&logs_vec, exit_code);
+        let diagnosis = if tracker.stop_requested.load(Ordering::SeqCst) {
+            None
+        } else {
+            analyze_crash(&logs_vec, exit_code)
+        };
         log_cb(format!(
             "[KZ-Luncher] Processus terminé (code {exit_code}, durée {elapsed}s)"
         ));

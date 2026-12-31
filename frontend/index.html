@@ -1797,6 +1797,20 @@
     </div>
   </div>
 
+  <!-- MODAL: CONFIRMATION (askConfirm in app.js) -->
+  <div class="modal-backdrop modal-on-top hidden" id="modal-confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="confirm-title"></h3>
+      </div>
+      <p class="confirm-text" id="confirm-text"></p>
+      <div class="modal-actions">
+        <button class="ghost-btn" id="btn-confirm-cancel" data-close-modal="modal-confirm">Annuler</button>
+        <button class="danger-btn" id="btn-confirm-ok"></button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: MODRINTH PROJECT DETAILS & VERSION PICKER -->
   <div class="modal-backdrop hidden" id="modal-modrinth-detail">
     <div class="modal-card modal-wide modrinth-detail-card">

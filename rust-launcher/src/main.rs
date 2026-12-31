@@ -2,6 +2,9 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(all(windows, target_env = "gnu"))]
+mod webview2_loader;
+
 use kz_luncher::api::{LauncherApi, UiEvent};
 use kz_luncher::shell::open_url;
 use rust_embed::Embed;
@@ -344,7 +347,8 @@ fn main() {
                     api_drop.emit("drag_hover", serde_json::json!({ "active": false, "count": 0 }));
                     let api_worker = Arc::clone(&api_drop);
                     std::thread::spawn(move || {
-                        api_worker.import_dropped_paths(paths, None);
+                        let target = api_worker.drop_target();
+                        api_worker.import_dropped_paths(paths, target);
                     });
                 }
                 _ => {}

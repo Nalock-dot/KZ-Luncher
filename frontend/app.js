@@ -201,6 +201,37 @@ function api() {
   return window.pywebview.api;
 }
 
+/* ==================== MODALS ==================== */
+let confirmResolver = null;
+
+function closeModal(modal) {
+  modal.classList.add("hidden");
+  // Emptying the article also stops a video that is playing.
+  if (modal.id === "modal-news") document.getElementById("modal-news-body").innerHTML = "";
+  if (modal.id === "modal-confirm") settleConfirm(false);
+}
+
+function settleConfirm(answer) {
+  const resolve = confirmResolver;
+  confirmResolver = null;
+  if (resolve) resolve(answer);
+}
+
+/** Ask before an action that cannot be undone. Resolves to true only if the user accepts. */
+function askConfirm({ title, text, okLabel = "Supprimer", danger = true }) {
+  settleConfirm(false);
+  document.getElementById("confirm-title").textContent = title;
+  document.getElementById("confirm-text").textContent = text;
+  const ok = document.getElementById("btn-confirm-ok");
+  ok.textContent = okLabel;
+  ok.className = danger ? "danger-btn" : "primary-btn";
+  document.getElementById("modal-confirm").classList.remove("hidden");
+  document.getElementById("btn-confirm-cancel").focus();
+  return new Promise((resolve) => {
+    confirmResolver = resolve;
+  });
+}
+
 function showToast(message, kind = "info", duration = 3600) {
   const container = document.getElementById("toast-container");
   const el = document.createElement("div");
@@ -1172,6 +1203,11 @@ window.toggleSkinVariant = async (skinId, nextVariant) => {
 };
 
 window.deleteSkinItem = async (skinId) => {
+  const accepted = await askConfirm({
+    title: "Supprimer ce skin ?",
+    text: "Le skin sera retiré de ta garde-robe.",
+  });
+  if (!accepted) return;
   const res = await api().delete_skin(skinId);
   state.skins = res.skins;
   state.activeSkin = res.active_skin;
@@ -1555,7 +1591,7 @@ function renderNews() {
             <div class="news-card-sub">${escapeHtml(m.summary)}</div>
             <div class="news-card-foot" onclick="event.stopPropagation()">
               <span class="muted">MàJ ${escapeHtml(m.date_modified)}</span>
-              <button class="primary-btn" style="height:27px;padding:0 10px;font-size:11px;" onclick="installModrinth('${jsArg(m.project_id)}', this)">Installer</button>
+              <button class="primary-btn" style="height:27px;padding:0 10px;font-size:11px;" onclick="installModrinth('${jsArg(m.project_id)}', this, 'mod')">Installer</button>
             </div>
           </div>
         </article>`
@@ -1656,7 +1692,7 @@ window.openModNewsDetail = (idx) => {
       ${(m.categories || []).map((c) => `<span class="news-chip">${escapeHtml(c)}</span>`).join("")}
     </div>
     <div class="btn-row">
-      <button class="primary-btn" onclick="installModrinth('${jsArg(m.project_id)}', this)">Installer dans l'instance active</button>
+      <button class="primary-btn" onclick="installModrinth('${jsArg(m.project_id)}', this, 'mod')">Installer dans l'instance active</button>
       <button class="ghost-btn" onclick="api().open_external_url('${jsArg(m.url)}')">Ouvrir sur Modrinth ↗</button>
     </div>`;
   document.getElementById("modal-news").classList.remove("hidden");
@@ -1825,11 +1861,24 @@ window.openEditInstance = (id) => {
 
 window.deleteInstance = async (id) => {
   closeAllInstanceMenus();
-  state.instances = await api().delete_instance(id);
+  const inst = state.instances.find((i) => i.id === id);
+  if (!inst) return false;
+  const accepted = await askConfirm({
+    title: "Supprimer cette instance ?",
+    text: `« ${inst.name} » sera supprimée avec ses mondes, ses mods, ses captures et ses sauvegardes. Cette action est définitive.`,
+  });
+  if (!accepted) return false;
+  try {
+    state.instances = await api().delete_instance(id);
+  } catch (err) {
+    showToast(`${err.message || err}`, "error");
+    return false;
+  }
   const fresh = await api().get_initial_state();
   state.settings = fresh.settings;
   renderAll();
   showToast("Instance supprimée");
+  return true;
 };
 
 window.openTurboModal = (instanceId) => {
@@ -1912,6 +1961,21 @@ function populateInstanceDetailHeader(inst) {
       : "Vanilla";
   document.getElementById("detail-meta-loader").textContent = loaderLabel;
   document.getElementById("btn-detail-delete").classList.toggle("hidden", state.instances.length <= 1);
+}
+
+/** Refresh the instance page after its files changed. */
+function refreshInstanceDetail(instanceId) {
+  const inst = state.instances.find((i) => i.id === instanceId);
+  if (!inst) return;
+  populateInstanceDetailHeader(inst);
+  refreshInstanceOverview(instanceId);
+  if (state.detailMainTab === "content") switchDetailContentTab(state.detailContentTab || "mods");
+}
+
+/** Id of the instance whose page is on screen, or "" when there is none. */
+function openInstanceId() {
+  const page = document.getElementById("instance-detail-view");
+  return page.offsetParent !== null ? state.managedInstanceId || "" : "";
 }
 
 async function refreshInstanceOverview(instanceId) {
@@ -2072,6 +2136,11 @@ window.toggleMod = async (instanceId, filename) => {
 };
 
 window.deleteMod = async (instanceId, filename) => {
+  const accepted = await askConfirm({
+    title: "Supprimer ce mod ?",
+    text: `${filename} sera supprimé de l'instance. Pour l'enlever sans le perdre, désactive-le plutôt.`,
+  });
+  if (!accepted) return;
   state.detailModsCache = await api().delete_mod(instanceId, filename);
   renderDetailModsTable();
   refreshInstanceOverview(instanceId);
@@ -2150,12 +2219,18 @@ window.quickPlayWorld = async (instanceId, folder) => {
 };
 
 window.restoreWorldBackup = async (instanceId, filename) => {
+  const accepted = await askConfirm({
+    title: "Restaurer cette sauvegarde ?",
+    text: `Le monde actuel sera remplacé par ${filename}. Une copie du monde actuel sera ajoutée aux sauvegardes.`,
+    okLabel: "Restaurer",
+  });
+  if (!accepted) return;
   try {
     const res = await api().restore_world_backup(instanceId, filename);
     showToast(`Backup restauré (${res.restored_files} fichiers) !`, "success");
     await refreshInstanceWorlds(instanceId);
   } catch (err) {
-    showToast(`Erreur restauration : ${err}`, "error");
+    showToast(`Erreur restauration : ${err.message || err}`, "error");
   }
 };
 
@@ -2171,10 +2246,19 @@ window.backupWorld = async (instanceId, folder) => {
 window.openWorldFolder = (path) => api().open_file_location(path);
 
 window.deleteWorld = async (instanceId, folder) => {
-  await api().delete_world(instanceId, folder);
+  const accepted = await askConfirm({
+    title: "Supprimer ce monde ?",
+    text: `« ${folder} » sera supprimé définitivement. Ses sauvegardes .zip sont conservées.`,
+  });
+  if (!accepted) return;
+  try {
+    await api().delete_world(instanceId, folder);
+    showToast(`Monde supprimé : ${folder}`);
+  } catch (err) {
+    showToast(`${err.message || err}`, "error");
+  }
   await refreshInstanceWorlds(instanceId);
   refreshInstanceOverview(instanceId);
-  showToast(`Monde supprimé : ${folder}`);
 };
 
 function populateWorldCheatsModal(data, { preserveForm = false } = {}) {
@@ -2259,6 +2343,11 @@ async function refreshInstancePacks(instanceId) {
 }
 
 window.deletePack = async (instanceId, kind, filename) => {
+  const accepted = await askConfirm({
+    title: "Supprimer ce fichier ?",
+    text: `${filename} sera supprimé de l'instance.`,
+  });
+  if (!accepted) return;
   await api().delete_pack(instanceId, kind, filename);
   await refreshInstancePacks(instanceId);
   refreshInstanceOverview(instanceId);
@@ -2544,9 +2633,31 @@ window.openModrinthDetail = async (projectId) => {
   }
 };
 
+/** Mods need a loader: offer to switch a Vanilla instance to Fabric. False when the user declines. */
+async function ensureModLoader(inst, projectType) {
+  if (projectType !== "mod" || inst.loader !== "vanilla") return true;
+  const accepted = await askConfirm({
+    title: "Passer cette instance en Fabric ?",
+    text: `« ${inst.name} » est en Vanilla : les mods n'y fonctionnent pas. Tes mondes et tes réglages sont conservés.`,
+    okLabel: "Passer en Fabric et installer",
+    danger: false,
+  });
+  if (!accepted) return false;
+  try {
+    await api().update_instance(inst.id, { loader: "fabric" });
+    state.instances = await api().list_instances();
+    renderAll();
+    return true;
+  } catch (err) {
+    showToast(`Passage en Fabric impossible : ${err.message || err}`, "error");
+    return false;
+  }
+}
+
 window.installModrinthVersion = async (versionId, btn) => {
   const inst = getActiveInstance();
   if (!inst) return;
+  if (!(await ensureModLoader(inst, state.modrinthType))) return;
   btn.disabled = true;
   btn.textContent = "...";
   try {
@@ -2563,13 +2674,14 @@ window.installModrinthVersion = async (versionId, btn) => {
   }
 };
 
-window.installModrinth = async (projectId, btn) => {
+window.installModrinth = async (projectId, btn, projectType = state.modrinthType) => {
   const inst = getActiveInstance();
   if (!inst) return;
+  if (!(await ensureModLoader(inst, projectType))) return;
   btn.disabled = true;
   btn.textContent = "...";
   try {
-    const res = await api().install_modrinth_project(projectId, inst.id, state.modrinthType);
+    const res = await api().install_modrinth_project(projectId, inst.id, projectType);
     btn.textContent = "Installé ✓";
     state.instances = await api().list_instances();
     renderAll();
@@ -2791,6 +2903,7 @@ window.onBackendEvent = (eventName, payload) => {
     updateGlobalStatus("idle", state.settings.language === "en" ? "Ready" : "Prêt");
     showToast(`Intégrité vérifiée et réparée : ${payload.instance_name || "Instance"} ✓`, "success");
   } else if (eventName === "drag_hover") {
+    if (payload.active) api().set_drop_target(openInstanceId());
     const ov = document.getElementById("drop-overlay");
     if (ov) {
       ov.classList.toggle("hidden", !payload.active);
@@ -2810,6 +2923,9 @@ window.onBackendEvent = (eventName, payload) => {
     if (okCount > 0) {
       const names = payload.imported.map((i) => i.filename).slice(0, 3).join(", ");
       showToast(`Importé (${okCount}) : ${names}`, "success");
+    }
+    if (payload.notices?.length) {
+      showToast(payload.notices[0], "info", 8000);
     }
     if (payload.warnings?.length) {
       showToast(`Alerte sécurité : ${payload.warnings[0]}`, "error");
@@ -2914,6 +3030,15 @@ async function loadMcVersionsForModal(includeSnapshots = false) {
 /* ==================== EVENT WIRING ==================== */
 function setupEvents() {
   document.addEventListener("click", closeAllInstanceMenus);
+
+  // Endless animations only run while the launcher is the window in use.
+  const syncBackground = () => {
+    document.body.classList.toggle("in-background", document.hidden || !document.hasFocus());
+  };
+  window.addEventListener("focus", syncBackground);
+  window.addEventListener("blur", () => setTimeout(syncBackground, 0));
+  document.addEventListener("visibilitychange", syncBackground);
+  syncBackground();
 
   // Window controls, Fluid Mode & Language toggle
   document.getElementById("btn-minimize").onclick = () => api().minimize_window();
@@ -3024,9 +3149,16 @@ function setupEvents() {
   // Home launch & quick buttons
   document.getElementById("home-instance-select").onchange = (e) => window.selectInstance(e.target.value);
   document.getElementById("btn-play").onclick = () => launchCurrent("");
-  document.getElementById("btn-stop-game").onclick = async () => {
-    await api().stop_game();
-    showToast("Signal d'arrêt envoyé à Minecraft...");
+  document.getElementById("btn-stop-game").onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    showToast("Fermeture de Minecraft...");
+    try {
+      const res = await api().stop_game();
+      if (!res.stopped) showToast("Minecraft n'a pas pu être arrêté.", "error");
+    } finally {
+      btn.disabled = false;
+    }
   };
   document.getElementById("btn-hero-fps-boost").onclick = () => {
     const inst = getActiveInstance();
@@ -3084,18 +3216,15 @@ function setupEvents() {
 
   // Modals close & Keyboard shortcuts
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
-    btn.onclick = () => {
-      const m = document.getElementById(btn.dataset.closeModal);
-      m.classList.add("hidden");
-      if (btn.dataset.closeModal === "modal-news") document.getElementById("modal-news-body").innerHTML = "";
-    };
+    btn.onclick = () => closeModal(document.getElementById(btn.dataset.closeModal));
   });
+  document.getElementById("btn-confirm-ok").onclick = () => {
+    document.getElementById("modal-confirm").classList.add("hidden");
+    settleConfirm(true);
+  };
   document.querySelectorAll(".modal-backdrop").forEach((bg) => {
     bg.addEventListener("click", (e) => {
-      if (e.target === bg) {
-        bg.classList.add("hidden");
-        if (bg.id === "modal-news") document.getElementById("modal-news-body").innerHTML = "";
-      }
+      if (e.target === bg) closeModal(bg);
     });
   });
 
@@ -3113,7 +3242,12 @@ function setupEvents() {
       e.preventDefault();
       openCmd();
     } else if (e.key === "Escape") {
-      document.querySelectorAll(".modal-backdrop").forEach((m) => m.classList.add("hidden"));
+      const question = document.getElementById("modal-confirm");
+      if (!question.classList.contains("hidden")) {
+        closeModal(question);
+        return;
+      }
+      document.querySelectorAll(".modal-backdrop").forEach(closeModal);
       closeAllInstanceMenus();
     }
   });
@@ -3266,8 +3400,7 @@ function setupEvents() {
   };
   document.getElementById("btn-detail-delete").onclick = async () => {
     if (!state.managedInstanceId) return;
-    await window.deleteInstance(state.managedInstanceId);
-    showInstancesGallery();
+    if (await window.deleteInstance(state.managedInstanceId)) showInstancesGallery();
   };
   document.getElementById("btn-detail-play").onclick = () => {
     if (state.managedInstanceId) window.playSpecificInstance(state.managedInstanceId);
@@ -3633,8 +3766,14 @@ function setupEvents() {
     }
   };
   document.getElementById("btn-lightbox-delete").onclick = async () => {
-    if (!state.currentLightboxPath) return;
-    state.screenshots = await api().delete_screenshot(state.currentLightboxPath);
+    const path = state.currentLightboxPath;
+    if (!path) return;
+    const accepted = await askConfirm({
+      title: "Supprimer cette capture ?",
+      text: "L'image sera supprimée définitivement.",
+    });
+    if (!accepted) return;
+    state.screenshots = await api().delete_screenshot(path);
     renderFilteredScreenshots();
     document.getElementById("modal-lightbox").classList.add("hidden");
     showToast("Capture supprimée");

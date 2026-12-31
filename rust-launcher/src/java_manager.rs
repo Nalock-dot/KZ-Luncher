@@ -133,8 +133,18 @@ pub fn detect_java_installations(runtimes_dir: Option<&Path>) -> Vec<JavaInstall
             found.push(info);
         }
     }
-    found.sort_by(|a, b| b.major.cmp(&a.major));
+    found.sort_by(|a, b| {
+        b.major
+            .cmp(&a.major)
+            .then(is_java_shim(&a.path).cmp(&is_java_shim(&b.path)))
+    });
     found
+}
+
+/// Oracle puts small relays in `...\Oracle\Java\javapath` that start the real Java as another
+/// process. The real one is preferred when both exist.
+fn is_java_shim(path: &str) -> bool {
+    path.replace('/', "\\").to_ascii_lowercase().contains("\\javapath\\")
 }
 
 pub fn select_best_java(

@@ -2324,6 +2324,15 @@ input[type="range"] {
   align-items: center;
   justify-content: center;
 }
+.modal-on-top {
+  z-index: 70;
+}
+.confirm-text {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .modal-card {
   width: 440px;
   background: var(--bg-chrome);
@@ -4442,6 +4451,15 @@ body.in-game-paused *::before,
 body.in-game-paused *::after {
   animation: none !important;
   transition: none !important;
+}
+
+/* Endless animations are moved by the clock in skin3d.js, 30 times per second, instead of at
+   every refresh of the screen. It stops when the launcher is in the background. */
+.kz-bg-fx *,
+.hero-card::before,
+.play-btn,
+.mc3d-rig * {
+  animation-play-state: paused !important;
 }
 
 /* Inline Icon Select Wrapper & Icon Alignment for Pills/Tabs/Buttons */
