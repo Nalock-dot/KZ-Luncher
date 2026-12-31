@@ -35,6 +35,15 @@ export default {
     }
 
     if (request.method === "PUT") {
+      // Nothing proves a caller owns the UUID, so only the server owner may write.
+      // Without an ADMIN_KEY secret, every write is refused.
+      const auth = request.headers.get("Authorization") || "";
+      if (!env.ADMIN_KEY || auth !== `Bearer ${env.ADMIN_KEY}`) {
+        return new Response(JSON.stringify({ error: "Forbidden" }), {
+          status: 403,
+          headers: cors,
+        });
+      }
       try {
         const body = await request.json();
         const payload = {

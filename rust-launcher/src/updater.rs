@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use zip::ZipArchive;
 
-pub const APP_VERSION: &str = "2.0.0";
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DISCORD_INVITE_URL: &str = "https://discord.com/invite/K4ZOKU";
 const CHECKSUMS_ASSET: &str = "SHA256SUMS.txt";
 

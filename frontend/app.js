@@ -402,12 +402,12 @@ function switchTab(tabId) {
 }
 
 const THEME_TAG_LABELS = {
-  aurora: "v2.0 · CARBON",
-  crimson: "v2.0 · CRIMSON",
-  emerald: "v2.0 · COBALT",
-  nebula: "v2.0 · AMBER",
-  frost: "v2.0 · MONO",
-  cozy: "v2.0 · COZY",
+  aurora: "v2.3 · CARBON",
+  crimson: "v2.3 · CRIMSON",
+  emerald: "v2.3 · COBALT",
+  nebula: "v2.3 · AMBER",
+  frost: "v2.3 · MONO",
+  cozy: "v2.3 · COZY",
 };
 
 function applyTheme(theme, persist = false) {
@@ -415,7 +415,7 @@ function applyTheme(theme, persist = false) {
   document.documentElement.setAttribute("data-theme", chosen);
   state.settings.theme = chosen;
   const tag = document.querySelector(".brand-tag");
-  if (tag) tag.textContent = THEME_TAG_LABELS[chosen] || "v2.0";
+  if (tag) tag.textContent = THEME_TAG_LABELS[chosen] || "v2.3";
   const cozyUnlocked = Boolean(state.settings.cozy_unlocked || chosen === "cozy");
   document.getElementById("dot-theme-cozy").classList.toggle("hidden", !cozyUnlocked);
   document.getElementById("card-theme-cozy").classList.toggle("hidden", !cozyUnlocked);
@@ -3324,7 +3324,7 @@ function setupEvents() {
     const diag = state.lastCrashDiagnosis || {};
     const tail = state.allLogs.slice(-30).join("\n");
     const report = [
-      `**Rapport de Crash KZ-Luncher v2.0**`,
+      `**Rapport de Crash KZ-Luncher v2.3**`,
       `- Instance : ${inst?.name || "?"} (MC ${inst?.mc_version || "?"} / ${inst?.loader || "?"})`,
       `- Diagnostic : ${diag.title || "Inconnu"} (code ${diag.exit_code ?? "?"})`,
       `- RAM allouée : ${state.settings.ram_mb || 4096} MB`,

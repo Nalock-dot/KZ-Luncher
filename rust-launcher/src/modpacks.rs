@@ -281,6 +281,9 @@ pub fn install_modrinth_modpack(
         .get("filename")
         .and_then(|v| v.as_str())
         .ok_or("Nom .mrpack manquant")?;
+    if !is_safe_filename(filename) {
+        return Err("Nom de fichier .mrpack refusé.".to_string());
+    }
     let url = primary
         .get("url")
         .and_then(|v| v.as_str())

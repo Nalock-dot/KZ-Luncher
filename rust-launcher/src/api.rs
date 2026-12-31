@@ -80,6 +80,22 @@ const PROFILE_IMPORT_KEYS: &[&str] = &[
     "saved_servers",
 ];
 
+/// Accounts as the interface sees them: the Microsoft and Minecraft tokens stay in the launcher.
+fn public_account<T: serde::Serialize>(account: T) -> Value {
+    let mut value = serde_json::to_value(account).unwrap_or_else(|_| json!({}));
+    let entries = match &mut value {
+        Value::Array(list) => list.iter_mut().collect(),
+        other => vec![other],
+    };
+    for entry in entries {
+        if let Value::Object(map) = entry {
+            map.remove("access_token");
+            map.remove("refresh_token");
+        }
+    }
+    value
+}
+
 pub struct LauncherApi {
     pub config: Mutex<ConfigManager>,
     pub instances: InstanceManager,
@@ -260,9 +276,8 @@ impl LauncherApi {
             "get_initial_state" => {
                 let cfg = self.config.lock().unwrap();
                 let settings = serde_json::to_value(&cfg.settings).unwrap_or(json!({}));
-                let accounts = serde_json::to_value(&cfg.accounts).unwrap_or(json!([]));
-                let active_account =
-                    serde_json::to_value(cfg.get_active_account()).unwrap_or(json!({}));
+                let accounts = public_account(&cfg.accounts);
+                let active_account = public_account(cfg.get_active_account());
                 let root_dir = cfg.root_dir.to_string_lossy().to_string();
                 let config_warning = cfg.load_warning.clone();
                 drop(cfg);
@@ -1166,8 +1181,8 @@ impl LauncherApi {
                 let mut cfg = self.config.lock().unwrap();
                 let acc = auth::add_offline_account(&mut cfg, &username);
                 Ok(json!({
-                    "active_account": acc,
-                    "accounts": cfg.accounts,
+                    "active_account": public_account(acc),
+                    "accounts": public_account(&cfg.accounts),
                 }))
             }
             "select_account" => {
@@ -1176,15 +1191,15 @@ impl LauncherApi {
                 let mut m = Map::new();
                 m.insert("active_account_id".into(), Value::from(account_id));
                 cfg.update_settings(&m);
-                Ok(json!({ "active_account": cfg.get_active_account() }))
+                Ok(json!({ "active_account": public_account(cfg.get_active_account()) }))
             }
             "remove_account" => {
                 let account_id = arg_str(args, 0, "");
                 let mut cfg = self.config.lock().unwrap();
                 auth::remove_account(&mut cfg, &account_id);
                 Ok(json!({
-                    "active_account": cfg.get_active_account(),
-                    "accounts": cfg.accounts,
+                    "active_account": public_account(cfg.get_active_account()),
+                    "accounts": public_account(&cfg.accounts),
                 }))
             }
             "start_microsoft_login" => {
@@ -1230,8 +1245,8 @@ impl LauncherApi {
                             api.emit(
                                 "ms_login_success",
                                 json!({
-                                    "active_account": active,
-                                    "accounts": accounts,
+                                    "active_account": public_account(active),
+                                    "accounts": public_account(accounts),
                                 }),
                             );
                         }

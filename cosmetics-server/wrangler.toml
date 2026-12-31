@@ -4,6 +4,8 @@ compatibility_date = "2026-01-01"
 
 # 1. Run: npx wrangler kv namespace create COSMETICS_KV
 # 2. Paste the generated ID below, then run: npx wrangler deploy
+# 3. Writes are refused until an admin key is set: npx wrangler secret put ADMIN_KEY
+#    Keep that key to yourself. Never put it in the launcher or the mod.
 [[kv_namespaces]]
 binding = "COSMETICS_KV"
 id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"

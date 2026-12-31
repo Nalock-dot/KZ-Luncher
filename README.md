@@ -1,4 +1,4 @@
-# KZ-Luncher v2.0
+# KZ-Luncher v2.3
 
 <p align="center">
   <img src="frontend/assets/icon.png" alt="Logo KZ-Luncher" width="96" /><br/>

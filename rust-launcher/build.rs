@@ -106,20 +106,20 @@ fn main() {
     let rc_content = format!(
         "1 ICON \"{}\"\n\
 1 VERSIONINFO\n\
-FILEVERSION 2,0,0,0\n\
-PRODUCTVERSION 2,0,0,0\n\
+FILEVERSION 2,3,0,0\n\
+PRODUCTVERSION 2,3,0,0\n\
 BEGIN\n\
   BLOCK \"StringFileInfo\"\n\
   BEGIN\n\
     BLOCK \"040C04B0\"\n\
     BEGIN\n\
       VALUE \"CompanyName\", \"K4ZOKU\"\n\
-      VALUE \"FileDescription\", \"KZ-Luncher v2.0 - Native Rust Minecraft Launcher\"\n\
-      VALUE \"FileVersion\", \"2.0.0.0\"\n\
+      VALUE \"FileDescription\", \"KZ-Luncher v2.3 - Native Rust Minecraft Launcher\"\n\
+      VALUE \"FileVersion\", \"2.3.0.0\"\n\
       VALUE \"InternalName\", \"KZ-Luncher\"\n\
       VALUE \"OriginalFilename\", \"KZ-Luncher.exe\"\n\
       VALUE \"ProductName\", \"KZ-Luncher\"\n\
-      VALUE \"ProductVersion\", \"2.0.0\"\n\
+      VALUE \"ProductVersion\", \"2.3.0\"\n\
     END\n\
   END\n\
   BLOCK \"VarFileInfo\"\n\

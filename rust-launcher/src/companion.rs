@@ -195,7 +195,7 @@ pub fn sync_companion_state(
         .unwrap_or_default();
 
     let payload = json!({
-        "version": "2.2.0",
+        "version": env!("CARGO_PKG_VERSION"),
         "updated_at": now_ms(),
         "theme": theme_key,
         "theme_label": theme_label,

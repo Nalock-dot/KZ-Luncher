@@ -397,6 +397,9 @@ pub fn check_and_update_mods(
         let Some(url) = primary.get("url").and_then(|v| v.as_str()) else {
             continue;
         };
+        if !is_safe_filename(new_name) {
+            continue;
+        }
         if let Some(cb) = progress_cb {
             cb(
                 &format!("Mise à jour ({}/{total}) : {new_name}", idx + 1),

@@ -311,7 +311,7 @@ pub fn build_launch_command(
         ("${version_type}", format!("KZ-Luncher/{version_type_raw}")),
         ("${natives_directory}", natives_dir.to_string_lossy().to_string()),
         ("${launcher_name}", "KZ-Luncher".to_string()),
-        ("${launcher_version}", "2.0.0".to_string()),
+        ("${launcher_version}", env!("CARGO_PKG_VERSION").to_string()),
         ("${classpath}", classpath.clone()),
     ];
 

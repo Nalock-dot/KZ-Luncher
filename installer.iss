@@ -1,8 +1,8 @@
-; KZ-Luncher v2.0 — Inno Setup Windows Installer Script
+; KZ-Luncher v2.3 — Inno Setup Windows Installer Script
 ; Compile with Inno Setup 6 (https://jrsoftware.org/isinfo.php): iscc installer.iss
 
 #define MyAppName "KZ-Luncher"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.3.0"
 #define MyAppPublisher "K4ZOKU"
 #define MyAppURL "https://k4zoku.com/"
 #define MyAppExeName "KZ-Luncher.exe"

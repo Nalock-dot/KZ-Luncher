@@ -4,7 +4,7 @@ use std::io::Read;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-pub const USER_AGENT: &str = "KZ-Luncher/2.0 (Rust; +https://github.com/Nalock-dot/KZ-Luncher)";
+pub const USER_AGENT: &str = "KZ-Luncher/2.3 (Rust; +https://github.com/Nalock-dot/KZ-Luncher)";
 
 fn shared_tls_connector() -> Arc<native_tls::TlsConnector> {
     static CONNECTOR: OnceLock<Arc<native_tls::TlsConnector>> = OnceLock::new();
