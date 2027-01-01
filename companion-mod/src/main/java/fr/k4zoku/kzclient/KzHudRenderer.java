@@ -3,12 +3,22 @@ package fr.k4zoku.kzclient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.LerpingBossEvent;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.numbers.NumberFormat;
+import net.minecraft.network.chat.numbers.StyledFormat;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.scores.DisplaySlot;
+import net.minecraft.world.scores.Objective;
+import net.minecraft.world.scores.PlayerScoreEntry;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Scoreboard;
+import fr.k4zoku.kzclient.mixin.BossHealthOverlayAccessor;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -17,6 +27,19 @@ import java.util.List;
 public final class KzHudRenderer {
     static final int COMPASS_W = 176;
     static final int COMPASS_H = 16;
+
+    /** A part of the screen already used, that blocks without a saved position must leave visible. */
+    private record Area(int left, int top, int right, int bottom) {
+        boolean touches(int x, int y, int w, int h) {
+            return x < right && x + w > left && y < bottom && y + h > top;
+        }
+    }
+
+    // Worked out again for every frame, always on the render thread.
+    private static final List<Area> topAreas = new ArrayList<>();
+    private static int belowBossBars;
+    private static Area sidebar;
+    private static long sidebarReadAt;
 
     private KzHudRenderer() {}
 
@@ -28,7 +51,9 @@ public final class KzHudRenderer {
         KzState st = KzState.INSTANCE;
 
         // Always render active toast banner at top-center even if HUD is toggled off
-        renderToast(g, mc.font, g.guiWidth(), st);
+        findUsedAreas(mc, g.guiWidth(), g.guiHeight(), st);
+        int toastY = Math.max(10, belowBossBars);
+        renderToast(g, mc.font, g.guiWidth(), toastY, st);
 
         // Hide HUD whenever a menu/screen is open (fixes overlap behind Pause / Inventory / RShift!)
         if (mc.screen != null || !st.hudEnabled || mc.getDebugOverlay().showDebugScreen()) {
@@ -45,12 +70,10 @@ public final class KzHudRenderer {
         if (!line.isEmpty()) {
             int pillW = font.width(line) + 28;
             int[] custom = st.hudPositions.get("stats");
-            int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
-            if (custom == null) y = belowCompass(px, pillW, y, sw, st);
-            int py = custom != null ? custom[1] : y;
-            drawScaled(g, px, py, st.hudScales.getOrDefault("stats", 1.0f), () ->
+            int[] at = custom != null ? custom : freeSpot(st.hudRightSide ? (sw - pillW - 8) : 8, y, pillW, 18);
+            drawScaled(g, at[0], at[1], st.hudScales.getOrDefault("stats", 1.0f), () ->
                 drawTacticalPill(g, font, 0, 0, pillW, 18, line, true, st));
-            if (custom == null) y += 22;
+            if (custom == null) y = at[1] + 22;
         }
 
         // 2. Coordinates + Cardinal Direction Pill
@@ -60,12 +83,10 @@ public final class KzHudRenderer {
             String coords = String.format("XYZ  %d  %d  %d   [%s]", p.getBlockX(), p.getBlockY(), p.getBlockZ(), dir);
             int pillW = font.width(coords) + 16;
             int[] custom = st.hudPositions.get("coords");
-            int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
-            if (custom == null) y = belowCompass(px, pillW, y, sw, st);
-            int py = custom != null ? custom[1] : y;
-            drawScaled(g, px, py, st.hudScales.getOrDefault("coords", 1.0f), () ->
+            int[] at = custom != null ? custom : freeSpot(st.hudRightSide ? (sw - pillW - 8) : 8, y, pillW, 17);
+            drawScaled(g, at[0], at[1], st.hudScales.getOrDefault("coords", 1.0f), () ->
                 drawTacticalPill(g, font, 0, 0, pillW, 17, coords, false, st));
-            if (custom == null) y += 21;
+            if (custom == null) y = at[1] + 21;
         }
 
         // 2b. Biome Pill
@@ -75,11 +96,10 @@ public final class KzHudRenderer {
                 String txt = "BIOME  " + biome;
                 int pillW = font.width(txt) + 16;
                 int[] custom = st.hudPositions.get("biome");
-                int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
-                int py = custom != null ? custom[1] : y;
-                drawScaled(g, px, py, st.hudScales.getOrDefault("biome", 1.0f), () ->
+                int[] at = custom != null ? custom : freeSpot(st.hudRightSide ? (sw - pillW - 8) : 8, y, pillW, 16);
+                drawScaled(g, at[0], at[1], st.hudScales.getOrDefault("biome", 1.0f), () ->
                     drawTacticalPill(g, font, 0, 0, pillW, 16, txt, false, st));
-                if (custom == null) y += 19;
+                if (custom == null) y = at[1] + 19;
             }
         }
 
@@ -90,17 +110,16 @@ public final class KzHudRenderer {
             String txt = String.format("%02d:%02d  ·  %02d:%02d", now.getHour(), now.getMinute(), elapsedSec / 60, elapsedSec % 60);
             int pillW = font.width(txt) + 16;
             int[] custom = st.hudPositions.get("clock");
-            int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
-            int py = custom != null ? custom[1] : y;
-            drawScaled(g, px, py, st.hudScales.getOrDefault("clock", 1.0f), () ->
+            int[] at = custom != null ? custom : freeSpot(st.hudRightSide ? (sw - pillW - 8) : 8, y, pillW, 16);
+            drawScaled(g, at[0], at[1], st.hudScales.getOrDefault("clock", 1.0f), () ->
                 drawTacticalPill(g, font, 0, 0, pillW, 16, txt, false, st));
-            if (custom == null) y += 19;
+            if (custom == null) y = at[1] + 19;
         }
 
         // 2d. Horizontal Compass (top center)
         // A message shown at the same place hides it for a moment.
         int[] compassPos = st.hudPositions.get("compass");
-        boolean behindToast = (compassPos == null || compassPos[1] < 30) && !st.getActiveToast().isEmpty();
+        boolean behindToast = (compassPos == null || compassPos[1] < toastY + 20) && !st.getActiveToast().isEmpty();
         if (st.hudCompass && !behindToast) {
             renderCompassHud(g, font, sw, mc.player.getYRot(), st);
         }
@@ -109,11 +128,10 @@ public final class KzHudRenderer {
         if (st.hudKeystrokes) {
             int kw = 64;
             int[] custom = st.hudPositions.get("keystrokes");
-            int kx = custom != null ? custom[0] : (st.hudRightSide ? (sw - kw - 8) : 8);
-            int ky = custom != null ? custom[1] : (y + 2);
-            drawScaled(g, kx, ky, st.hudScales.getOrDefault("keystrokes", 1.0f), () ->
+            int[] at = custom != null ? custom : freeSpot(st.hudRightSide ? (sw - kw - 8) : 8, y + 2, kw, 78);
+            drawScaled(g, at[0], at[1], st.hudScales.getOrDefault("keystrokes", 1.0f), () ->
                 renderKeystrokes(g, mc, font, 0, 0, st));
-            if (custom == null) y += 82;
+            if (custom == null) y = at[1] + 80;
         }
 
         // 4. Active Potion Effects HUD
@@ -126,9 +144,9 @@ public final class KzHudRenderer {
                 String name = eff.getEffect().value().getDisplayName().getString();
                 String txt = name + " " + (eff.getAmplifier() + 1) + "  " + time;
                 int pw = font.width(txt) + 16;
-                int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pw - 8) : 8);
-                drawTacticalPill(g, font, px, py, pw, 16, txt, false, st);
-                py += 19;
+                int[] at = custom != null ? new int[]{custom[0], py} : freeSpot(st.hudRightSide ? (sw - pw - 8) : 8, py, pw, 16);
+                drawTacticalPill(g, font, at[0], at[1], pw, 16, txt, false, st);
+                py = at[1] + 19;
             }
             if (custom == null) y = py;
         }
@@ -141,11 +159,6 @@ public final class KzHudRenderer {
         // 6. Solo Waypoints HUD
         if (st.hudWaypoints && !st.waypoints.isEmpty()) {
             renderWaypointsHud(g, mc, font, sw, st);
-        }
-
-        // 7. Custom Crosshair Overlay
-        if (st.modCustomCrosshair) {
-            renderCustomCrosshair(g, sw, sh, st);
         }
     }
 
@@ -173,7 +186,95 @@ public final class KzHudRenderer {
         return String.join("  ·  ", segments);
     }
 
-    /** Where a block of the top row goes: under the compass when it would touch it, else unchanged. */
+    /** What Minecraft draws at the top and on the right of the screen, and our own compass. Same sizes as in its Gui class. */
+    private static void findUsedAreas(Minecraft mc, int sw, int sh, KzState st) {
+        topAreas.clear();
+        belowBossBars = 0;
+        int bars = 0;
+        int widest = 182;
+        for (LerpingBossEvent boss : ((BossHealthOverlayAccessor) mc.gui.getBossOverlay()).kzclient$events().values()) {
+            widest = Math.max(widest, mc.font.width(boss.getName()));
+            // The game stops once the bars fill a third of the screen.
+            if (12 + 19 * ++bars >= sh / 3) break;
+        }
+        if (bars > 0) {
+            belowBossBars = 1 + 19 * bars;
+            topAreas.add(new Area((sw - widest) / 2 - 4, 0, (sw + widest) / 2 + 4, belowBossBars));
+        }
+
+        // Effect icons: the good ones on a first row, the bad ones on a second row.
+        int good = 0;
+        int bad = 0;
+        for (var effect : mc.player.getActiveEffects()) {
+            if (!effect.showIcon()) continue;
+            if (effect.getEffect().value().isBeneficial()) good++; else bad++;
+        }
+        if (good > 0) topAreas.add(new Area(sw - 25 * good - 2, 0, sw, 27));
+        if (bad > 0) topAreas.add(new Area(sw - 25 * bad - 2, 26, sw, 53));
+
+        if (st.hudCompass && !st.hudPositions.containsKey("compass")) {
+            int left = (sw - COMPASS_W) / 2;
+            topAreas.add(new Area(left - 4, 0, left + COMPASS_W + 4, Math.max(8, belowBossBars) + COMPASS_H + 6));
+        }
+
+        // Its text rarely changes: four times per second is enough.
+        long now = System.nanoTime();
+        if (now - sidebarReadAt > 250_000_000L) {
+            sidebarReadAt = now;
+            sidebar = findSidebar(mc, sw, sh);
+        }
+    }
+
+    private static Area findSidebar(Minecraft mc, int sw, int sh) {
+        if (mc.level == null) return null;
+        Scoreboard board = mc.level.getScoreboard();
+        Objective shown = null;
+        PlayerTeam team = board.getPlayersTeam(mc.player.getScoreboardName());
+        if (team != null) {
+            DisplaySlot slot = DisplaySlot.teamColorToSlot(team.getColor());
+            if (slot != null) shown = board.getDisplayObjective(slot);
+        }
+        if (shown == null) shown = board.getDisplayObjective(DisplaySlot.SIDEBAR);
+        if (shown == null) return null;
+
+        Font font = mc.font;
+        NumberFormat format = shown.numberFormatOrDefault(StyledFormat.SIDEBAR_DEFAULT);
+        List<PlayerScoreEntry> rows = board.listPlayerScores(shown).stream()
+            .filter(row -> !row.isHidden())
+            .sorted(Comparator.comparing(PlayerScoreEntry::value).reversed()
+                .thenComparing(PlayerScoreEntry::owner, String.CASE_INSENSITIVE_ORDER))
+            .limit(15)
+            .toList();
+        int widest = font.width(shown.getDisplayName());
+        for (PlayerScoreEntry row : rows) {
+            int score = font.width(row.formatValue(format));
+            int name = font.width(PlayerTeam.formatNameForTeam(board.getPlayersTeam(row.owner()), row.ownerName()));
+            widest = Math.max(widest, name + (score > 0 ? font.width(": ") + score : 0));
+        }
+        int bottom = sh / 2 + rows.size() * 9 / 3;
+        return new Area(sw - widest - 5, bottom - rows.size() * 9 - 10, sw, bottom);
+    }
+
+    /** Where a block without a saved position goes: under what is at the top, and beside the scoreboard. */
+    private static int[] freeSpot(int x, int y, int w, int h) {
+        boolean moved = true;
+        for (int pass = 0; moved && pass < 6; pass++) {
+            moved = false;
+            for (Area area : topAreas) {
+                if (area.touches(x, y, w, h)) {
+                    y = area.bottom();
+                    moved = true;
+                }
+            }
+            if (sidebar != null && sidebar.touches(x, y, w, h)) {
+                x = Math.max(4, sidebar.left() - w - 4);
+                moved = true;
+            }
+        }
+        return new int[]{x, y};
+    }
+
+    /** In the HUD editor: under the compass when the block would touch it, else unchanged. */
     static int belowCompass(int x, int w, int y, int sw, KzState st) {
         if (!st.hudCompass || st.hudPositions.containsKey("compass")) return y;
         int left = (sw - COMPASS_W) / 2;
@@ -196,7 +297,7 @@ public final class KzHudRenderer {
         int w = COMPASS_W;
         int h = COMPASS_H;
         int x = custom != null ? custom[0] : (sw - w) / 2;
-        int y = custom != null ? custom[1] : 8;
+        int y = custom != null ? custom[1] : Math.max(8, belowBossBars);
         float scale = st.hudScales.getOrDefault("compass", 1.0f);
         // Normalize Minecraft yaw (0=S, 90=W, 180=N, 270=E) to [0, 360)
         float norm = ((yawDeg % 360f) + 360f) % 360f;
@@ -335,10 +436,18 @@ public final class KzHudRenderer {
             lines.add(line);
             widest = Math.max(widest, font.width(line) + 16);
         }
-        int wy = custom != null ? custom[1] : belowCompass(wx, widest, 8, sw, st);
+        int[] at = custom != null ? custom : freeSpot(wx, 8, widest, lines.size() * 18);
         for (int i = 0; i < lines.size(); i++) {
-            drawTacticalPill(g, font, wx, wy + i * 18, font.width(lines.get(i)) + 16, 16, lines.get(i), false, st);
+            drawTacticalPill(g, font, at[0], at[1] + i * 18, font.width(lines.get(i)) + 16, 16, lines.get(i), false, st);
         }
+    }
+
+    /** Draws our crosshair in place of the one of Minecraft. Returns false when Minecraft must draw its own. */
+    public static boolean replaceCrosshair(GuiGraphics g) {
+        KzState st = KzState.INSTANCE;
+        if (!st.hudEnabled || !st.modCustomCrosshair) return false;
+        renderCustomCrosshair(g, g.guiWidth(), g.guiHeight(), st);
+        return true;
     }
 
     private static void renderCustomCrosshair(GuiGraphics g, int sw, int sh, KzState st) {
@@ -360,11 +469,14 @@ public final class KzHudRenderer {
     }
 
     public static void renderToast(GuiGraphics g, Font font, int sw, KzState st) {
+        renderToast(g, font, sw, 10, st);
+    }
+
+    private static void renderToast(GuiGraphics g, Font font, int sw, int y, KzState st) {
         String msg = st.getActiveToast();
         if (msg.isEmpty()) return;
         int w = font.width(msg) + 28;
         int x = (sw - w) / 2;
-        int y = 10;
         g.fill(x, y, x + w, y + 20, st.surface(238));
         g.renderOutline(x, y, w, 20, st.accent(230));
         g.fill(x, y, x + 3, y + 20, st.accent(255));
