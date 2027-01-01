@@ -9,6 +9,7 @@ use flate2::Compression;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::time::Duration;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -171,13 +172,20 @@ pub fn fetch_player_skin_data_url(username: &str, cache_dir: Option<&Path>) -> S
     };
 
     let cache_file = cache_dir.map(|d| d.join("skins").join(format!("{}.png", clean.to_ascii_lowercase())));
-    if let Some(cf) = &cache_file {
-        if let Ok(raw) = fs::read(cf) {
-            if read_png_dimensions(&raw).is_ok() {
-                let b64 = base64::engine::general_purpose::STANDARD.encode(&raw);
-                return format!("data:image/png;base64,{b64}");
-            }
-        }
+    // Players change skin: after a day, the saved picture is only used when the site does not answer.
+    let saved = cache_file.as_ref().and_then(|cf| {
+        let raw = fs::read(cf).ok()?;
+        read_png_dimensions(&raw).ok()?;
+        let recent = fs::metadata(cf)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age < Duration::from_secs(24 * 3600));
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&raw);
+        Some((format!("data:image/png;base64,{b64}"), recent))
+    });
+    if let Some((data_url, true)) = &saved {
+        return data_url.clone();
     }
 
     let url = format!("https://mc-heads.net/skin/{clean}");
@@ -199,7 +207,7 @@ pub fn fetch_player_skin_data_url(username: &str, cache_dir: Option<&Path>) -> S
             }
         }
     }
-    fallback_steve_data_url()
+    saved.map(|(data_url, _)| data_url).unwrap_or_else(fallback_steve_data_url)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -422,9 +430,6 @@ impl SkinWardrobe {
             return Err("Fichier PNG du skin introuvable.".to_string());
         }
 
-        self.active_skin_id = entry.id.clone();
-        self.save();
-
         let mut uploaded_to_mojang = false;
         if account.account_type == "microsoft"
             && !account.access_token.is_empty()
@@ -464,19 +469,23 @@ impl SkinWardrobe {
                     let txt = r.into_string().unwrap_or_default();
                     return Err(format!(
                         "Erreur API Mojang ({status}) : {}",
-                        &txt[..txt.len().min(160)]
+                        txt.chars().take(160).collect::<String>()
                     ));
                 }
                 Err(ureq::Error::Status(status, r)) => {
                     let txt = r.into_string().unwrap_or_default();
                     return Err(format!(
                         "Erreur API Mojang ({status}) : {}",
-                        &txt[..txt.len().min(160)]
+                        txt.chars().take(160).collect::<String>()
                     ));
                 }
                 Err(e) => return Err(format!("Erreur upload skin Mojang : {e}")),
             }
         }
+
+        // Only now: a skin refused by Mojang must not be shown as equipped.
+        self.active_skin_id = entry.id.clone();
+        self.save();
 
         Ok(json!({
             "skin": self.entry_to_value(&entry),

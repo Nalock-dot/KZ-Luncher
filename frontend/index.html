@@ -927,54 +927,55 @@
                 <span class="cf-tab-count" id="locker-equipped-count">0</span>
               </button>
             </div>
-            <div class="kz-select-wrap">
-              <svg class="kz-select-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
-              <select id="skin-import-variant" class="glass-select" style="width:146px;height:32px;">
-                <option value="classic">Classic (Steve)</option>
-                <option value="slim">Slim (Alex)</option>
-              </select>
-            </div>
-            <button class="primary-btn" id="btn-import-skin-file">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-              <span data-i18n="btn_import_skin_png">Importer PNG</span>
-            </button>
           </div>
         </div>
 
-        <div class="skins-layout">
-          <!-- Left: NovaSkin-style Live Interactive 3D Studio -->
+        <div class="skins-layout" id="skins-layout" data-mode="wardrobe">
+          <!-- Left: the chosen skin in 3D -->
           <div class="skin-viewer-panel">
-            <div class="skin-viewer-header">
-              <strong id="wardrobe-preview-name">Aperçu 3D</strong>
-              <span class="loader-badge" id="wardrobe-preview-variant">Classic</span>
+            <div class="sk-head">
+              <div class="sk-name-wrap">
+                <input type="text" id="sk-name" class="sk-name" maxlength="32" spellcheck="false" aria-label="Nom du skin" title="Clique pour renommer" />
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </div>
+              <span class="sk-state" id="sk-state"></span>
             </div>
-            <div class="skin-3d-big bg-grid" id="wardrobe-skin-3d"></div>
 
-            <div class="novaskin-toolbar">
-              <div class="novaskin-row" id="w3d-poses">
-                <button class="ghost-btn" data-wpose="idle">Debout</button>
-                <button class="ghost-btn active" data-wpose="walk">Marche</button>
-                <button class="ghost-btn" data-wpose="run">Course</button>
-                <button class="ghost-btn" data-wpose="wave">Saluer</button>
-              </div>
-              <div class="novaskin-row" id="w3d-cams">
-                <button class="ghost-btn" data-wcam="front">Face</button>
-                <button class="ghost-btn" data-wcam="back">Dos</button>
-                <button class="ghost-btn" data-wcam="side">Profil</button>
-                <button class="ghost-btn active" data-wcam="iso">3/4</button>
-              </div>
-              <div class="novaskin-row">
-                <button class="ghost-btn active" id="btn-w3d-spin">Rotation</button>
-                <button class="ghost-btn active" id="btn-w3d-overlay">2e couche</button>
-                <button class="ghost-btn" id="btn-w3d-bg">Fond : Grille</button>
-              </div>
-              <div class="form-group" style="gap:3px;">
-                <label class="micro-label">ZOOM (OU MOLETTE)</label>
-                <input type="range" id="w3d-zoom" min="0.7" max="1.5" step="0.05" value="1.0" />
+            <div class="sk-stage">
+              <div class="skin-3d-big bg-grid" id="wardrobe-skin-3d"></div>
+              <div class="sk-tools">
+                <button type="button" class="sk-tool active" id="btn-w3d-spin" title="Rotation automatique"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></button>
+                <button type="button" class="sk-tool active" id="btn-w3d-overlay" title="Afficher la 2e couche (veste, casque)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg></button>
+                <button type="button" class="sk-tool" id="btn-w3d-bg" title="Fond : Grille"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg></button>
+                <button type="button" class="sk-tool" id="btn-w3d-zoom-in" title="Zoomer (ou molette)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
+                <button type="button" class="sk-tool" id="btn-w3d-zoom-out" title="Dézoomer (ou molette)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg></button>
               </div>
             </div>
 
-            <button class="primary-btn" id="btn-w3d-apply" style="width:100%;" disabled>Équiper ce skin</button>
+            <div class="sk-seg" id="w3d-poses" aria-label="Pose">
+              <button type="button" data-wpose="idle">Debout</button>
+              <button type="button" class="active" data-wpose="walk">Marche</button>
+              <button type="button" data-wpose="run">Course</button>
+              <button type="button" data-wpose="wave">Saluer</button>
+            </div>
+            <div class="sk-seg" id="w3d-cams" aria-label="Vue">
+              <button type="button" data-wcam="front">Face</button>
+              <button type="button" data-wcam="back">Dos</button>
+              <button type="button" data-wcam="side">Profil</button>
+              <button type="button" class="active" data-wcam="iso">3/4</button>
+            </div>
+
+            <div class="sk-actions" id="sk-actions">
+              <button type="button" class="primary-btn sk-equip" id="btn-w3d-apply">Équiper ce skin</button>
+              <div class="sk-row" id="sk-own-actions">
+                <div class="sk-seg" id="sk-arms" aria-label="Largeur des bras">
+                  <button type="button" data-arms="classic" title="Modèle Steve : bras de 4 pixels">Bras larges</button>
+                  <button type="button" data-arms="slim" title="Modèle Alex : bras de 3 pixels">Bras fins</button>
+                </div>
+                <button type="button" class="sk-tool sk-danger" id="btn-sk-delete" title="Supprimer ce skin"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button>
+              </div>
+              <p class="sk-note" id="sk-note"></p>
+            </div>
 
             <!-- Live 6-Slot Equipped Cosmetics Dock -->
             <div class="locker-dock" id="locker-equipped-dock"></div>
@@ -984,11 +985,28 @@
           <div class="skins-right">
             <!-- SUB-VIEW 1: WARDROBE -->
             <div id="skins-wardrobe-pane">
-              <div class="search-bar-row">
-                <input type="text" id="skin-username-input" class="glass-input" placeholder="Importer le skin d'un pseudo Minecraft (ex: Notch, Technoblade)..." maxlength="16" />
-                <button class="ghost-btn" id="btn-import-skin-user" data-i18n="btn_download_skin">Télécharger</button>
-                <input type="text" id="skins-search" class="glass-input" style="max-width:200px;" placeholder="Chercher dans mes skins..." />
+              <div class="sk-add">
+                <div class="sk-field">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+                  <input type="text" id="skin-username-input" placeholder="Pseudo Minecraft, ex : Notch" maxlength="16" spellcheck="false" aria-label="Pseudo Minecraft" />
+                  <button type="button" id="btn-import-skin-user">Ajouter</button>
+                </div>
+                <button type="button" class="ghost-btn" id="btn-import-skin-file"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg><span data-i18n="btn_import_skin_png">Fichier PNG</span></button>
+                <button type="button" class="ghost-btn" id="btn-import-skin-self" title="Garde une copie du skin actuel de ton compte"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg><span>Mon skin actuel</span></button>
               </div>
+
+              <div class="sk-bar">
+                <strong>Mes skins</strong><span class="sk-count" id="skins-count">0</span>
+                <div class="sk-field sk-search">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  <input type="text" id="skins-search" placeholder="Chercher un skin" aria-label="Chercher un skin" />
+                </div>
+                <div class="sk-seg" id="skins-sort" aria-label="Tri">
+                  <button type="button" class="active" data-sort="recent">Récents</button>
+                  <button type="button" data-sort="name">A-Z</button>
+                </div>
+              </div>
+
               <div class="skins-grid" id="skins-grid"></div>
             </div>
 
@@ -1887,6 +1905,7 @@
 
   <script src="cosmetics-models.js"></script>
   <script src="cosmetics3d.js"></script>
+  <script src="skin-picture.js"></script>
   <script src="skin3d.js"></script>
   <script src="app.js"></script>
 </body>

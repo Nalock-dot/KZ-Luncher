@@ -267,12 +267,12 @@
       if (!dataUrl) return;
       this._lastSkinUrl = dataUrl;
       this._lastVariant = variant === "slim" ? "slim" : "classic";
-      const img = new Image();
-      img.onload = () => {
+      window.KzSkinPicture.read(dataUrl).then((img) => {
+        // Another skin may have been chosen meanwhile.
+        if (this._lastSkinUrl !== dataUrl) return;
         this._lastImg = img;
         this._buildCharacter(img, this._lastVariant);
-      };
-      img.src = dataUrl;
+      }, () => {});
     }
 
     /** Hang the cosmetics of one anchor on an element, whose own center is at (x, y) in the model. */

@@ -24,7 +24,9 @@ const state = {
   lockerCategory: "all",
   lockerOnlyEquipped: false,
   currentAccountSkinUrl: "",
+  currentAccountVariant: "classic",
   previewSkinId: "",
+  skinsSort: "recent",
   homeSkinMode: "3d",
   w3dBgIndex: 1,
   modrinthType: "mod",
@@ -113,9 +115,8 @@ const I18N = {
     modrinth_sub: "Installation en 1 clic avec dépendances automatiques dans",
     btn_search: "Rechercher",
     skins_title: "Bibliothèque de Skins 3D",
-    skins_sub: "Fais tourner ton skin en 3D, importe des fichiers .png ou applique-le via Mojang.",
-    btn_import_skin_png: "+ Importer PNG",
-    btn_download_skin: "Télécharger",
+    skins_sub: "Choisis un skin, regarde-le en 3D, puis équipe-le.",
+    btn_import_skin_png: "Fichier PNG",
     screenshots_title: "Galerie de Captures",
     screenshots_sub: "Toutes tes captures d'écran Minecraft (F2) regroupées automatiquement.",
     console_title: "Console & Diagnostic",
@@ -175,8 +176,7 @@ const I18N = {
     btn_search: "Search",
     skins_title: "3D Skin Wardrobe",
     skins_sub: "Rotate your skin in 3D, import .png files, or upload directly to Mojang.",
-    btn_import_skin_png: "+ Import PNG",
-    btn_download_skin: "Download",
+    btn_import_skin_png: "PNG file",
     screenshots_title: "Screenshots Gallery",
     screenshots_sub: "All your Minecraft F2 screenshots aggregated automatically.",
     console_title: "Console & Diagnostics",
@@ -355,8 +355,7 @@ function applyLanguage(lang) {
 /* ==================== 2D PIXEL AVATAR & CARD PREVIEW ==================== */
 function renderSkin2DCanvas(canvas, dataUrl, variant = "classic", mode = "body") {
   if (!canvas || !dataUrl) return;
-  const img = new Image();
-  img.onload = () => {
+  window.KzSkinPicture.read(dataUrl).then((img) => {
     const scale = 5;
     const isLegacy = img.height === 32;
     const armW = variant === "slim" ? 3 : 4;
@@ -395,14 +394,12 @@ function renderSkin2DCanvas(canvas, dataUrl, variant = "classic", mode = "body")
       draw(4, 36, 4, 12, 4, 20);
       draw(4, 52, 4, 12, 8, 20);
     }
-  };
-  img.src = dataUrl;
+  }, () => {});
 }
 
 function renderAvatarUrlFromSkin(dataUrl, callback) {
   const c = document.createElement("canvas");
-  const img = new Image();
-  img.onload = () => {
+  window.KzSkinPicture.read(dataUrl).then((img) => {
     c.width = 48;
     c.height = 48;
     const ctx = c.getContext("2d");
@@ -410,8 +407,7 @@ function renderAvatarUrlFromSkin(dataUrl, callback) {
     ctx.drawImage(img, 8, 8, 8, 8, 0, 0, 48, 48);
     ctx.drawImage(img, 40, 8, 8, 8, 0, 0, 48, 48);
     callback(c.toDataURL("image/png"));
-  };
-  img.src = dataUrl;
+  }, () => {});
 }
 
 /* ==================== NAVIGATION, THEME & STATUS ==================== */
@@ -733,21 +729,17 @@ async function renderSidebarAccount() {
   } else {
     try {
       dataUrl = await api().get_player_skin_data_url(acc.username);
+      if (dataUrl && (await window.KzSkinPicture.isSlim(dataUrl))) variant = "slim";
     } catch {}
   }
 
   if (dataUrl) {
     state.currentAccountSkinUrl = dataUrl;
+    state.currentAccountVariant = variant;
     applyAvatarVisuals();
     if (homeSkin3D) homeSkin3D.loadSkin(dataUrl, variant);
     renderSkin2DCanvas(document.getElementById("home-skin-2d"), dataUrl, variant, "avatar");
-    if (wardrobeSkin3D && !state.previewSkinId) {
-      wardrobeSkin3D.loadSkin(dataUrl, variant);
-      document.getElementById("wardrobe-preview-name").textContent = acc.username;
-      document.getElementById("wardrobe-preview-variant").textContent = variant === "slim" ? "Slim" : "Classic";
-    }
-    const selfCanvas = document.querySelector("[data-self-skin-canvas]");
-    if (selfCanvas) renderSkin2DCanvas(selfCanvas, dataUrl, variant, "body");
+    renderSkins();
   }
 }
 
@@ -1095,161 +1087,173 @@ function renderIconPicker(containerId, currentKey, onPick) {
   });
 }
 
-/* ==================== SKINS 3D WARDROBE ==================== */
-function selectWardrobePreview(skinId) {
-  const found = state.skins.find((s) => s.id === skinId);
-  const applyBtn = document.getElementById("btn-w3d-apply");
-  if (!found) {
-    state.previewSkinId = "";
-    applyBtn.disabled = true;
-    return;
+/* ==================== SKIN LIBRARY ==================== */
+const SELF_SKIN = "__self__";
+const SKIN_ICONS = {
+  check: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+};
+
+/** The skin shown on the left: one of the library, else the one of the account. */
+function shownSkin() {
+  let skin = state.skins.find((s) => s.id === state.previewSkinId);
+  if (!skin && state.activeSkin) skin = state.skins.find((s) => s.id === state.activeSkin.id);
+  state.previewSkinId = skin ? skin.id : SELF_SKIN;
+  return (
+    skin || {
+      id: SELF_SKIN,
+      name: state.activeAccount?.username || "Steve",
+      variant: state.currentAccountVariant,
+      data_url: state.currentAccountSkinUrl,
+      active: true,
+    }
+  );
+}
+
+function renderSkinViewer() {
+  const skin = shownSkin();
+  const own = skin.id !== SELF_SKIN;
+  const isMs = state.activeAccount?.account_type === "microsoft";
+
+  const name = document.getElementById("sk-name");
+  if (document.activeElement !== name) name.value = skin.name;
+  name.readOnly = !own;
+  name.title = own ? "Clique pour renommer" : "";
+  document.getElementById("sk-state").textContent = own ? (skin.active ? "Équipé" : "") : "Mon compte";
+
+  const equip = document.getElementById("btn-w3d-apply");
+  // Kept clickable once equipped with a Microsoft account: the skin may have been chosen offline before.
+  equip.disabled = !own || (skin.active && !isMs);
+  equip.textContent = !own ? "Skin de ton compte" : !skin.active ? "Équiper ce skin" : isMs ? "Renvoyer à Minecraft" : "Skin équipé";
+  equip.classList.toggle("sk-quiet", skin.active);
+  document.getElementById("sk-own-actions").classList.toggle("hidden", !own);
+  document.querySelectorAll("#sk-arms [data-arms]").forEach((b) => b.classList.toggle("active", b.dataset.arms === skin.variant));
+  document.getElementById("sk-note").textContent = isMs
+    ? "« Équiper » change aussi ton skin dans Minecraft."
+    : "Compte hors ligne : le skin change seulement dans le launcher.";
+
+  // Nothing to rebuild when the same skin is already on stage.
+  const key = `${skin.variant}|${skin.data_url}`;
+  if (wardrobeSkin3D && skin.data_url && state.stagedSkin !== key) {
+    state.stagedSkin = key;
+    wardrobeSkin3D.loadSkin(skin.data_url, skin.variant);
   }
-  state.previewSkinId = found.id;
-  document.getElementById("wardrobe-preview-name").textContent = found.name;
-  document.getElementById("wardrobe-preview-variant").textContent = found.variant === "slim" ? "Slim" : "Classic";
-  applyBtn.disabled = false;
-  applyBtn.textContent = found.active ? "Skin actuellement actif" : "Équiper ce skin";
-  if (wardrobeSkin3D && found.data_url) {
-    wardrobeSkin3D.loadSkin(found.data_url, found.variant);
-  }
+  document.querySelectorAll("#skins-grid .sk-card").forEach((card) => {
+    card.classList.toggle("selected", card.dataset.skin === skin.id);
+    card.setAttribute("aria-pressed", String(card.dataset.skin === skin.id));
+  });
 }
 
 function renderSkins() {
   const grid = document.getElementById("skins-grid");
   if (!grid) return;
-  const isMs = state.activeAccount?.account_type === "microsoft";
-  document.getElementById("skins-auth-hint").textContent = isMs
-    ? "Compte Microsoft actif : cliquer sur Équiper envoie ton skin directement à Mojang."
-    : "Clique sur un skin pour l'inspecter en 3D (connecte un compte Microsoft pour le synchroniser en ligne).";
+  document.getElementById("skins-auth-hint").textContent = I18N[state.settings.language === "en" ? "en" : "fr"].skins_sub;
+  document.getElementById("skins-count").textContent = String(state.skins.length);
 
-  const query = (document.getElementById("skins-search")?.value || "").trim().toLowerCase();
-  const filtered = state.skins.filter((s) => !query || s.name.toLowerCase().includes(query));
+  const search = document.getElementById("skins-search").value.trim();
+  const query = search.toLowerCase();
+  let list = state.skins.filter((s) => s.name.toLowerCase().includes(query) || (s.source_username || "").toLowerCase().includes(query));
+  if (state.skinsSort === "name") list = [...list].sort((a, b) => a.name.localeCompare(b.name, "fr", { numeric: true }));
+  // The account's own skin has a card only while no skin of the library replaces it.
+  if (!query && !state.activeSkin && state.currentAccountSkinUrl) {
+    list = [{ id: SELF_SKIN, name: state.activeAccount?.username || "Steve", variant: state.currentAccountVariant, data_url: state.currentAccountSkinUrl, active: true }, ...list];
+  }
 
-  const accName = state.activeAccount?.username || "Steve";
-  const selfCardHtml =
-    !query || accName.toLowerCase().includes(query)
-      ? `
-      <div class="skin-card ${state.previewSkinId === "__self__" ? "active" : ""}" onclick="previewSelfAccountSkin()">
-        <div class="skin-canvas-box">
-          <canvas class="skin-preview-canvas" data-self-skin-canvas="1"></canvas>
+  const card = (s) => {
+    const own = s.id !== SELF_SKIN;
+    const detail = !own ? "Skin de ton compte" : s.source_username && s.source_username !== s.name ? `Skin de ${s.source_username}` : s.variant === "slim" ? "Bras fins" : "Bras larges";
+    return `
+      <div class="sk-card" role="button" tabindex="0" data-skin="${escapeHtml(s.id)}" aria-label="${escapeHtml(s.name)}">
+        <div class="sk-pic"><canvas></canvas></div>
+        ${s.active ? `<span class="sk-badge" title="${own ? "Skin équipé" : "Skin actuel"}">${SKIN_ICONS.check}</span>` : ""}
+        <div class="sk-meta">
+          <div class="sk-text"><strong title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</strong><span>${own && s.active ? "<b>Équipé</b> · " : ""}${escapeHtml(detail)}</span></div>
+          ${own && !s.active ? `<button type="button" class="sk-quick" data-equip="${escapeHtml(s.id)}">Équiper</button>` : ""}
         </div>
-        <div class="skin-card-meta">
-          <div class="skin-card-name" title="${escapeHtml(accName)}">${escapeHtml(accName)}</div>
-          <span class="hero-badge">Mon compte</span>
-        </div>
-        <div class="btn-row" style="width:100%;" onclick="event.stopPropagation()">
-          <button class="ghost-btn" style="flex:1;height:28px;font-size:11.5px;" onclick="saveCurrentAccountSkin()">Sauvegarder</button>
-        </div>
-      </div>`
+      </div>`;
+  };
+  const empty = query
+    ? `<div class="sk-empty"><strong>Aucun skin trouvé</strong><span>Rien ne correspond à « ${escapeHtml(search)} ».</span></div>`
+    : !state.skins.length
+      ? `<div class="sk-empty"><strong>Ajoute ton premier skin</strong><span>Tape un pseudo Minecraft au-dessus, choisis un fichier PNG, ou glisse-le dans la fenêtre.</span></div>`
       : "";
-
-  if (!filtered.length && !selfCardHtml) {
-    grid.innerHTML = `<div class="muted">Aucun skin trouvé.</div>`;
-    return;
-  }
-
-  if (state.skins.length && !state.previewSkinId) {
-    selectWardrobePreview(state.activeSkin?.id || state.skins[0].id);
-  } else if (state.previewSkinId && state.previewSkinId !== "__self__" && state.skins.some((s) => s.id === state.previewSkinId)) {
-    selectWardrobePreview(state.previewSkinId);
-  }
-
-  grid.innerHTML =
-    selfCardHtml +
-    filtered
-      .map(
-        (s) => `
-      <div class="skin-card ${s.id === state.previewSkinId ? "active" : ""}" onclick="previewSkinCard('${jsArg(s.id)}')">
-        <div class="skin-canvas-box">
-          <canvas class="skin-preview-canvas" data-skin-id="${escapeHtml(s.id)}"></canvas>
-        </div>
-        <div class="skin-card-meta">
-          <div class="skin-card-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</div>
-          <span class="loader-badge">${s.variant === "slim" ? "Slim" : "Classic"}</span>
-        </div>
-        <div class="btn-row" style="width:100%;" onclick="event.stopPropagation()">
-          <button class="primary-btn" style="flex:1;height:28px;font-size:11.5px;" onclick="applySkinItem('${jsArg(s.id)}')">${s.active ? "Actif" : "Équiper"}</button>
-          <button class="ghost-btn" style="height:28px;padding:0 7px;" onclick="toggleSkinVariant('${jsArg(s.id)}', '${s.variant === "slim" ? "classic" : "slim"}')" title="Classic / Slim">±</button>
-          <button class="danger-btn" style="height:28px;padding:0 7px;" onclick="deleteSkinItem('${jsArg(s.id)}')">✕</button>
-        </div>
-      </div>`
-      )
-      .join("");
-
-  const selfCanvas = document.querySelector("[data-self-skin-canvas]");
-  if (selfCanvas && state.currentAccountSkinUrl) {
-    renderSkin2DCanvas(selfCanvas, state.currentAccountSkinUrl, state.activeSkin?.variant || "classic", "body");
-  }
-  filtered.forEach((s) => {
-    const canvas = grid.querySelector(`canvas[data-skin-id="${CSS.escape(s.id)}"]`);
-    if (canvas && s.data_url) renderSkin2DCanvas(canvas, s.data_url, s.variant, "body");
-  });
+  grid.innerHTML = list.map(card).join("") + (query && list.length ? "" : empty);
+  grid.querySelectorAll(".sk-card").forEach((el, i) => window.KzSkinPicture.draw(el.querySelector("canvas"), list[i].data_url, list[i].variant));
+  renderSkinViewer();
 }
 
-window.previewSelfAccountSkin = () => {
-  state.previewSkinId = "__self__";
-  const accName = state.activeAccount?.username || "Steve";
-  document.getElementById("wardrobe-preview-name").textContent = `${accName} (Actuel)`;
-  document.getElementById("wardrobe-preview-variant").textContent = "Actuel";
-  document.getElementById("btn-w3d-apply").disabled = true;
-  document.getElementById("btn-w3d-apply").textContent = "Déjà affiché";
-  if (wardrobeSkin3D && state.currentAccountSkinUrl) {
-    wardrobeSkin3D.loadSkin(state.currentAccountSkinUrl, state.activeSkin?.variant || "classic");
+/** Thin or wide arms are read in the picture of each new skin: nobody has to know which one it is. */
+async function fitNewSkins(known) {
+  const fresh = state.skins.filter((s) => !known.has(s.id));
+  for (const s of fresh) {
+    const variant = (await window.KzSkinPicture.isSlim(s.data_url)) ? "slim" : "classic";
+    if (variant !== s.variant) state.skins = await api().update_skin(s.id, "", variant);
   }
-  renderSkins();
-};
+  return fresh.length;
+}
 
-window.saveCurrentAccountSkin = async () => {
-  const accName = state.activeAccount?.username || "Steve";
-  const variant = document.getElementById("skin-import-variant").value;
+async function addSkin(btn, ask) {
+  const known = new Set(state.skins.map((s) => s.id));
+  btn.disabled = true;
   try {
-    const res = await api().import_skin_username(accName, variant);
+    const res = await ask();
+    if (!res?.skin) return false;
     state.skins = res.skins;
+    await fitNewSkins(known);
     state.previewSkinId = res.skin.id;
+    document.getElementById("skins-search").value = "";
     renderSkins();
-    showToast(`Skin de "${accName}" sauvegardé dans ta bibliothèque !`, "success");
+    showToast(`Skin « ${res.skin.name} » ajouté à ta bibliothèque`, "success");
+    return true;
   } catch (err) {
-    showToast(`Erreur : ${err}`, "error");
+    showToast(`Impossible d'ajouter ce skin : ${err?.message || err}`, "error");
+    return false;
+  } finally {
+    btn.disabled = false;
   }
-};
+}
 
-window.previewSkinCard = (skinId) => {
-  selectWardrobePreview(skinId);
-  document.querySelectorAll("#skins-grid .skin-card").forEach((c) => c.classList.remove("active"));
-  renderSkins();
-};
-
-window.applySkinItem = async (skinId) => {
+async function applySkinItem(skinId) {
+  const equip = document.getElementById("btn-w3d-apply");
+  state.previewSkinId = skinId;
+  renderSkinViewer();
+  equip.disabled = true;
+  equip.textContent = state.activeAccount?.account_type === "microsoft" ? "Envoi à Minecraft…" : "Un instant…";
   try {
     const res = await api().apply_skin(skinId);
     state.skins = res.skins || state.skins;
     state.activeSkin = res.skin;
-    renderSidebarAccount();
-    renderSkins();
     showToast(
-      res.uploaded_to_mojang
-        ? `Skin "${res.skin.name}" envoyé sur ton compte Mojang !`
-        : `Skin "${res.skin.name}" équipé en aperçu 3D.`,
+      res.uploaded_to_mojang ? `Skin « ${res.skin.name} » équipé dans Minecraft` : `Skin « ${res.skin.name} » équipé dans le launcher`,
       res.uploaded_to_mojang ? "success" : "info"
     );
   } catch (err) {
-    showToast(`Erreur skin : ${err}`, "error");
-  }
-};
-
-window.toggleSkinVariant = async (skinId, nextVariant) => {
-  state.skins = await api().update_skin(skinId, "", nextVariant);
-  if (state.activeSkin?.id === skinId) {
-    state.activeSkin = state.skins.find((s) => s.id === skinId) || state.activeSkin;
+    showToast(`Le skin n'a pas été équipé : ${err?.message || err}`, "error");
   }
   renderSkins();
   renderSidebarAccount();
-};
+}
 
-window.deleteSkinItem = async (skinId) => {
+async function changeSkin(skinId, name, variant) {
+  try {
+    state.skins = await api().update_skin(skinId, name, variant);
+  } catch (err) {
+    showToast(`Modification impossible : ${err}`, "error");
+  }
+  const changed = state.skins.find((s) => s.id === skinId);
+  if (changed && state.activeSkin?.id === skinId) {
+    state.activeSkin = changed;
+    if (variant && state.activeAccount?.account_type === "microsoft") showToast("Clique sur « Renvoyer à Minecraft » pour avoir ces bras en jeu.", "info");
+    renderSidebarAccount();
+  }
+  renderSkins();
+}
+
+async function deleteSkinItem(skinId) {
+  const skin = state.skins.find((s) => s.id === skinId);
+  if (!skin) return;
   const accepted = await askConfirm({
-    title: "Supprimer ce skin ?",
-    text: "Le skin sera retiré de ta garde-robe.",
+    title: `Supprimer « ${skin.name} » ?`,
+    text: "Le skin sera retiré de ta bibliothèque. Ton skin dans Minecraft ne change pas.",
   });
   if (!accepted) return;
   const res = await api().delete_skin(skinId);
@@ -1259,7 +1263,85 @@ window.deleteSkinItem = async (skinId) => {
   renderSkins();
   renderSidebarAccount();
   showToast("Skin supprimé");
-};
+}
+
+function setupSkinLibrary() {
+  const grid = document.getElementById("skins-grid");
+  const pick = (card) => {
+    state.previewSkinId = card.dataset.skin;
+    renderSkinViewer();
+  };
+  grid.onclick = (e) => {
+    const equip = e.target.closest("[data-equip]");
+    if (equip) return applySkinItem(equip.dataset.equip);
+    const card = e.target.closest(".sk-card");
+    if (card) pick(card);
+  };
+  grid.onkeydown = (e) => {
+    if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches(".sk-card")) return;
+    e.preventDefault();
+    pick(e.target);
+  };
+  // The character shows its back while the mouse is on its card.
+  const turn = (e, yaw) => {
+    const card = e.target.closest?.(".sk-card");
+    if (card && !card.contains(e.relatedTarget)) window.KzSkinPicture.turn(card.querySelector("canvas"), yaw, state.settings.performance_mode);
+  };
+  grid.onmouseover = (e) => turn(e, 208);
+  grid.onmouseout = (e) => turn(e, 28);
+
+  document.getElementById("skins-search").oninput = renderSkins;
+  document.querySelectorAll("#skins-sort [data-sort]").forEach((btn) => {
+    btn.onclick = () => {
+      state.skinsSort = btn.dataset.sort;
+      document.querySelectorAll("#skins-sort [data-sort]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderSkins();
+    };
+  });
+
+  const userInput = document.getElementById("skin-username-input");
+  const userBtn = document.getElementById("btn-import-skin-user");
+  userBtn.onclick = async () => {
+    const username = userInput.value.trim();
+    if (!username) return userInput.focus();
+    if (await addSkin(userBtn, () => api().import_skin_username(username, "classic"))) userInput.value = "";
+  };
+  userInput.onkeydown = (e) => {
+    if (e.key === "Enter" && !userBtn.disabled) userBtn.click();
+  };
+  const fileBtn = document.getElementById("btn-import-skin-file");
+  fileBtn.onclick = () => addSkin(fileBtn, () => api().import_skin_dialog("", "classic"));
+  const selfBtn = document.getElementById("btn-import-skin-self");
+  selfBtn.onclick = () => addSkin(selfBtn, () => api().import_skin_username(state.activeAccount?.username || "Steve", "classic"));
+
+  const name = document.getElementById("sk-name");
+  name.onkeydown = (e) => {
+    if (e.key === "Enter") name.blur();
+    if (e.key === "Escape") {
+      name.value = shownSkin().name;
+      name.blur();
+    }
+  };
+  name.onblur = () => {
+    const skin = shownSkin();
+    const next = name.value.trim();
+    if (skin.id === SELF_SKIN || !next || next === skin.name) name.value = skin.name;
+    else changeSkin(skin.id, next, "");
+  };
+  document.querySelectorAll("#sk-arms [data-arms]").forEach((btn) => {
+    btn.onclick = () => {
+      const skin = shownSkin();
+      if (skin.id !== SELF_SKIN && skin.variant !== btn.dataset.arms) changeSkin(skin.id, "", btn.dataset.arms);
+    };
+  });
+  document.getElementById("btn-sk-delete").onclick = () => deleteSkinItem(shownSkin().id);
+  document.getElementById("btn-w3d-apply").onclick = () => {
+    const skin = shownSkin();
+    if (skin.id !== SELF_SKIN) applySkinItem(skin.id);
+  };
+  document.getElementById("btn-w3d-zoom-in").onclick = () => wardrobeSkin3D.setZoom(wardrobeSkin3D.zoom + 0.12);
+  document.getElementById("btn-w3d-zoom-out").onclick = () => wardrobeSkin3D.setZoom(wardrobeSkin3D.zoom - 0.12);
+}
 
 /* ==================== K4ZOKU COSMETIC LOCKER (LUNAR CLIENT STYLE) ==================== */
 function syncCosmeticsTo3D() {
@@ -1272,18 +1354,8 @@ function syncCosmeticsTo3D() {
 }
 
 function getPreviewBaseSkinUrl() {
-  if (state.previewSkinId && state.previewSkinId !== "__self__") {
-    const found = state.skins.find((s) => s.id === state.previewSkinId);
-    if (found && found.data_url) return { url: found.data_url, variant: found.variant || "classic", name: found.name };
-  }
-  if (state.activeSkin && state.activeSkin.data_url) {
-    return { url: state.activeSkin.data_url, variant: state.activeSkin.variant || "classic", name: state.activeSkin.name };
-  }
-  return {
-    url: state.currentAccountSkinUrl || "",
-    variant: document.getElementById("skin-import-variant")?.value || "classic",
-    name: state.activeAccount?.username || "K4ZOKU",
-  };
+  const skin = shownSkin();
+  return { url: skin.data_url || "", variant: skin.variant || "classic", name: skin.name };
 }
 
 function renderLocker() {
@@ -3108,7 +3180,15 @@ window.onBackendEvent = (eventName, payload) => {
     }
   } else if (eventName === "files_dropped") {
     if (payload.instances) state.instances = payload.instances;
-    if (payload.skins) state.skins = payload.skins;
+    if (payload.skins) {
+      const known = new Set(state.skins.map((s) => s.id));
+      state.skins = payload.skins;
+      fitNewSkins(known).then((count) => {
+        if (!count) return;
+        state.previewSkinId = state.skins[0].id;
+        renderSkins();
+      });
+    }
     renderAll();
     if (state.managedInstanceId) {
       refreshInstanceDetail(state.managedInstanceId);
@@ -3315,7 +3395,7 @@ function setupEvents() {
     };
   });
 
-  // NovaSkin-style 3D Wardrobe Studio Controls
+  // 3D character of the skin library
   document.querySelectorAll("[data-wpose]").forEach((btn) => {
     btn.onclick = () => {
       document.querySelectorAll("[data-wpose]").forEach((b) => b.classList.remove("active"));
@@ -3350,12 +3430,9 @@ function setupEvents() {
     const el = document.getElementById("wardrobe-skin-3d");
     el.classList.remove("bg-grid", "bg-sky");
     if (bgs[state.w3dBgIndex].cls) el.classList.add(bgs[state.w3dBgIndex].cls);
-    e.currentTarget.textContent = bgs[state.w3dBgIndex].label;
+    e.currentTarget.title = bgs[state.w3dBgIndex].label;
   };
-  document.getElementById("w3d-zoom").oninput = (e) => wardrobeSkin3D.setZoom(Number(e.target.value));
-  document.getElementById("btn-w3d-apply").onclick = () => {
-    if (state.previewSkinId) window.applySkinItem(state.previewSkinId);
-  };
+  setupSkinLibrary();
 
   // Home launch & quick buttons
   document.getElementById("home-instance-select").onchange = (e) => window.selectInstance(e.target.value);
@@ -3862,45 +3939,11 @@ function setupEvents() {
       "Commandes & règles appliquées sur le monde !"
     );
 
-  // Skins Wardrobe import
-  document.getElementById("btn-import-skin-file").onclick = async () => {
-    try {
-      const variant = document.getElementById("skin-import-variant").value;
-      const res = await api().import_skin_dialog("", variant);
-      if (res && res.imported) {
-        state.skins = res.skins;
-        state.previewSkinId = res.skin.id;
-        renderSkins();
-        showToast(`Skin "${res.skin.name}" importé !`, "success");
-      }
-    } catch (err) {
-      showToast(`Erreur import skin : ${err}`, "error");
-    }
-  };
-  document.getElementById("btn-import-skin-user").onclick = async () => {
-    const username = document.getElementById("skin-username-input").value.trim();
-    if (!username) return;
-    const variant = document.getElementById("skin-import-variant").value;
-    try {
-      const res = await api().import_skin_username(username, variant);
-      state.skins = res.skins;
-      state.previewSkinId = res.skin.id;
-      document.getElementById("skin-username-input").value = "";
-      renderSkins();
-      showToast(`Skin de "${username}" téléchargé !`, "success");
-    } catch (err) {
-      showToast(`Erreur : ${err}`, "error");
-    }
-  };
-  document.getElementById("skin-username-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") document.getElementById("btn-import-skin-user").click();
-  });
-  document.getElementById("skins-search").oninput = renderSkins;
-
   // Skins / K4ZOKU Cosmetic Locker Mode & Controls
   document.querySelectorAll("#skins-mode-tabs .pill-btn").forEach((btn) => {
     btn.onclick = () => {
       state.skinsMode = btn.dataset.smode;
+      document.getElementById("skins-layout").dataset.mode = state.skinsMode;
       document.querySelectorAll("#skins-mode-tabs .pill-btn").forEach((b) => b.classList.toggle("active", b === btn));
       document.getElementById("skins-wardrobe-pane").classList.toggle("hidden", state.skinsMode !== "wardrobe");
       document.getElementById("skins-locker-pane").classList.toggle("hidden", state.skinsMode !== "locker");
