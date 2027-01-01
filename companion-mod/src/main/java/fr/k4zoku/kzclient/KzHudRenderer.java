@@ -15,6 +15,9 @@ import java.util.List;
  * Renders the matte tactical KZ-Luncher HUD, Keystrokes, Armor status, and Toast banners.
  */
 public final class KzHudRenderer {
+    static final int COMPASS_W = 176;
+    static final int COMPASS_H = 16;
+
     private KzHudRenderer() {}
 
     public static void renderInGameHud(GuiGraphics g) {
@@ -38,31 +41,12 @@ public final class KzHudRenderer {
         int y = 8;
 
         // 1. Primary KZ Tactical Pill (Watermark + FPS + CPS)
-        List<String> segments = new ArrayList<>();
-        if (st.hudWatermark) {
-            segments.add("KZ · " + st.themeLabel);
-        }
-        if (st.hudFps) {
-            segments.add(mc.getFps() + " FPS");
-        }
-        if (st.hudCps) {
-            segments.add(st.getLeftCps() + " | " + st.getRightCps() + " CPS");
-        }
-        if (st.hudPing) {
-            int ping = getPlayerPing(mc);
-            if (ping >= 0) {
-                segments.add(ping + " ms");
-            }
-        }
-        if (st.modFullbright) {
-            segments.add("FB");
-        }
-
-        if (!segments.isEmpty()) {
-            String line = String.join("  ·  ", segments);
+        String line = statsLine(mc, st);
+        if (!line.isEmpty()) {
             int pillW = font.width(line) + 28;
             int[] custom = st.hudPositions.get("stats");
             int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
+            if (custom == null) y = belowCompass(px, pillW, y, sw, st);
             int py = custom != null ? custom[1] : y;
             drawScaled(g, px, py, st.hudScales.getOrDefault("stats", 1.0f), () ->
                 drawTacticalPill(g, font, 0, 0, pillW, 18, line, true, st));
@@ -77,6 +61,7 @@ public final class KzHudRenderer {
             int pillW = font.width(coords) + 16;
             int[] custom = st.hudPositions.get("coords");
             int px = custom != null ? custom[0] : (st.hudRightSide ? (sw - pillW - 8) : 8);
+            if (custom == null) y = belowCompass(px, pillW, y, sw, st);
             int py = custom != null ? custom[1] : y;
             drawScaled(g, px, py, st.hudScales.getOrDefault("coords", 1.0f), () ->
                 drawTacticalPill(g, font, 0, 0, pillW, 17, coords, false, st));
@@ -113,7 +98,10 @@ public final class KzHudRenderer {
         }
 
         // 2d. Horizontal Compass (top center)
-        if (st.hudCompass && mc.player != null) {
+        // A message shown at the same place hides it for a moment.
+        int[] compassPos = st.hudPositions.get("compass");
+        boolean behindToast = (compassPos == null || compassPos[1] < 30) && !st.getActiveToast().isEmpty();
+        if (st.hudCompass && !behindToast) {
             renderCompassHud(g, font, sw, mc.player.getYRot(), st);
         }
 
@@ -161,6 +149,38 @@ public final class KzHudRenderer {
         }
     }
 
+    /** Text of the main bar, empty when every part of it is turned off. */
+    static String statsLine(Minecraft mc, KzState st) {
+        List<String> segments = new ArrayList<>();
+        if (st.hudWatermark) {
+            segments.add("KZ · " + st.themeLabel);
+        }
+        if (st.hudFps) {
+            segments.add(mc.getFps() + " FPS");
+        }
+        if (st.hudCps) {
+            segments.add(st.getLeftCps() + " | " + st.getRightCps() + " CPS");
+        }
+        if (st.hudPing) {
+            int ping = getPlayerPing(mc);
+            if (ping >= 0) {
+                segments.add(ping + " ms");
+            }
+        }
+        if (st.modFullbright) {
+            segments.add("FB");
+        }
+        return String.join("  ·  ", segments);
+    }
+
+    /** Where a block of the top row goes: under the compass when it would touch it, else unchanged. */
+    static int belowCompass(int x, int w, int y, int sw, KzState st) {
+        if (!st.hudCompass || st.hudPositions.containsKey("compass")) return y;
+        int left = (sw - COMPASS_W) / 2;
+        boolean touches = x < left + COMPASS_W + 4 && x + w > left - 4;
+        return touches ? Math.max(y, 8 + COMPASS_H + 6) : y;
+    }
+
     private static void drawScaled(GuiGraphics g, int x, int y, float scale, Runnable drawFn) {
         g.pose().pushPose();
         g.pose().translate(x, y, 0);
@@ -173,8 +193,8 @@ public final class KzHudRenderer {
 
     private static void renderCompassHud(GuiGraphics g, Font font, int sw, float yawDeg, KzState st) {
         int[] custom = st.hudPositions.get("compass");
-        int w = 176;
-        int h = 16;
+        int w = COMPASS_W;
+        int h = COMPASS_H;
         int x = custom != null ? custom[0] : (sw - w) / 2;
         int y = custom != null ? custom[1] : 8;
         float scale = st.hudScales.getOrDefault("compass", 1.0f);
@@ -305,16 +325,19 @@ public final class KzHudRenderer {
         if (p == null) return;
         int[] custom = st.hudPositions.get("waypoints");
         int wx = custom != null ? custom[0] : (st.hudRightSide ? 8 : (sw - 146));
-        int wy = custom != null ? custom[1] : 8;
-        int shown = Math.min(4, st.waypoints.size());
-        for (int i = 0; i < shown; i++) {
-            KzState.Waypoint wp = st.waypoints.get(i);
+        List<String> lines = new ArrayList<>();
+        int widest = 0;
+        for (KzState.Waypoint wp : st.waypoints.subList(0, Math.min(4, st.waypoints.size()))) {
             double dx = wp.x() - p.getX();
             double dz = wp.z() - p.getZ();
             int dist = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
             String line = "◆ " + wp.name() + "  ·  " + dist + "m";
-            int pw = font.width(line) + 16;
-            drawTacticalPill(g, font, wx, wy + i * 18, pw, 16, line, false, st);
+            lines.add(line);
+            widest = Math.max(widest, font.width(line) + 16);
+        }
+        int wy = custom != null ? custom[1] : belowCompass(wx, widest, 8, sw, st);
+        for (int i = 0; i < lines.size(); i++) {
+            drawTacticalPill(g, font, wx, wy + i * 18, font.width(lines.get(i)) + 16, 16, lines.get(i), false, st);
         }
     }
 

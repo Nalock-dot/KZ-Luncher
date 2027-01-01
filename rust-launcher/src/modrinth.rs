@@ -3,10 +3,11 @@
 use crate::http_util::http_agent;
 use crate::mojang::{compute_file_sha1, download_file, ProgressCb};
 use crate::optimizer::ULTRA_FPS_MODS;
-use crate::security::{is_safe_filename, scan_mod_jar};
+use crate::security::{is_safe_filename, scan_mod_jar, MAX_MOD_METADATA_BYTES};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub const MODRINTH_API: &str = "https://api.modrinth.com/v2";
@@ -138,6 +139,43 @@ pub fn get_best_project_version(
         })
 }
 
+/// Identifier a Fabric or Quilt mod declares, in lowercase.
+pub fn read_mod_id(jar: &Path) -> Option<String> {
+    let mut zip = zip::ZipArchive::new(fs::File::open(jar).ok()?).ok()?;
+    for (file, pointer) in [("fabric.mod.json", "/id"), ("quilt.mod.json", "/quilt_loader/id")] {
+        let mut text = String::new();
+        let Ok(entry) = zip.by_name(file) else { continue };
+        if entry.take(MAX_MOD_METADATA_BYTES).read_to_string(&mut text).is_err() {
+            continue;
+        }
+        let meta: Option<Value> = serde_json::from_str(&text).ok();
+        if let Some(id) = meta.as_ref().and_then(|m| m.pointer(pointer)).and_then(|v| v.as_str()) {
+            return Some(id.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// Delete the other active versions of the mod that was just installed: the game only loads one.
+pub fn remove_other_versions(installed: &Path) -> Vec<String> {
+    let (Some(id), Some(dir)) = (read_mod_id(installed), installed.parent()) else {
+        return Vec::new();
+    };
+    let mut removed = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let is_jar = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar"));
+        if is_jar
+            && path.file_name() != installed.file_name()
+            && read_mod_id(&path).as_ref() == Some(&id)
+            && fs::remove_file(&path).is_ok()
+        {
+            removed.push(entry.file_name().to_string_lossy().to_string());
+        }
+    }
+    removed
+}
+
 pub fn install_project_to_instance(
     project_id: &str,
     instance_dir: &Path,
@@ -152,6 +190,10 @@ pub fn install_project_to_instance(
     }
 
     let chosen = get_best_project_version(project_id, mc_version, loader, project_type)?;
+    // Dependencies use the identifier, not the readable name.
+    if let Some(pid) = chosen.get("project_id").and_then(|v| v.as_str()) {
+        visited.insert(pid.to_string());
+    }
     let files = chosen
         .get("files")
         .and_then(|v| v.as_array())
@@ -182,6 +224,9 @@ pub fn install_project_to_instance(
     };
     let target_path = instance_dir.join(folder_name).join(filename);
     download_file(file_url, &target_path, sha1, 30)?;
+    if project_type == "mod" {
+        remove_other_versions(&target_path);
+    }
 
     let security_scan = if project_type == "mod" {
         serde_json::to_value(scan_mod_jar(&target_path)).unwrap_or_else(|_| json!({"safe": true, "findings": []}))
@@ -190,6 +235,7 @@ pub fn install_project_to_instance(
     };
 
     let mut installed_deps: Vec<String> = Vec::new();
+    let mut missing_deps: Vec<String> = Vec::new();
     if resolve_deps && project_type == "mod" {
         if let Some(deps) = chosen.get("dependencies").and_then(|v| v.as_array()) {
             for dep in deps {
@@ -216,12 +262,15 @@ pub fn install_project_to_instance(
                             installed_deps.push(fname.to_string());
                         }
                     }
+                } else {
+                    missing_deps.push(dep_pid.to_string());
                 }
             }
         }
     }
 
     Ok(json!({
+        "missing_dependencies": missing_deps,
         "filename": filename,
         "version_number": chosen.get("version_number").and_then(|v| v.as_str()).unwrap_or(""),
         "path": target_path.to_string_lossy(),
@@ -258,13 +307,21 @@ pub fn install_fps_boost_pack(
             mc_version,
             loader,
             "mod",
-            false,
+            true,
             &mut visited,
         ) {
-            Ok(res) if res.get("filename").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false) => {
-                installed.push((*label).to_string());
+            Ok(res) => {
+                let file = res.get("filename").and_then(|v| v.as_str()).unwrap_or("");
+                let complete = res["missing_dependencies"].as_array().is_none_or(|a| a.is_empty());
+                if !complete && !file.is_empty() {
+                    // Without its dependency, the mod would stop the game from starting.
+                    let _ = fs::remove_file(instance_dir.join("mods").join(file));
+                    skipped.push((*label).to_string());
+                } else {
+                    installed.push((*label).to_string());
+                }
             }
-            _ => skipped.push((*label).to_string()),
+            Err(_) => skipped.push((*label).to_string()),
         }
     }
     if let Some(cb) = progress_cb {
@@ -600,6 +657,9 @@ pub fn install_specific_version(
     };
     let target_path = instance_dir.join(folder_name).join(filename);
     download_file(file_url, &target_path, sha1, 30)?;
+    if project_type == "mod" {
+        remove_other_versions(&target_path);
+    }
 
     let security_scan = if project_type == "mod" {
         serde_json::to_value(scan_mod_jar(&target_path))

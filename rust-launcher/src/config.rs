@@ -134,6 +134,8 @@ pub struct LauncherSettings {
     pub companion_mod: bool,
     pub auto_jvm_tuning: bool,
     pub high_priority: bool,
+    /// Fastest graphics card for Minecraft: "" until the player is asked, then "on" or "off".
+    pub gpu_choice: String,
     pub native_window_frame: bool,
     pub discord_rpc: bool,
     pub discord_app_id: String,
@@ -165,6 +167,7 @@ impl Default for LauncherSettings {
             companion_mod: default_true(),
             auto_jvm_tuning: default_true(),
             high_priority: false,
+            gpu_choice: String::new(),
             native_window_frame: false,
             discord_rpc: default_true(),
             discord_app_id: String::new(),

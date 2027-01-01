@@ -66,6 +66,16 @@ pub fn is_companion_installed(instance_dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// True when KZ-Client is active here and its own display already shows the FPS.
+pub fn companion_shows_fps(instance_dir: &Path) -> bool {
+    let sync = fs::read_to_string(sync_file_path(instance_dir))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or(Value::Null);
+    let on = |key: &str| sync["hud"][key].as_bool().unwrap_or(true);
+    is_companion_installed(instance_dir) && on("enabled") && on("fps")
+}
+
 /// Make the `mods` folder match the player's choice. KZ-Client is also put aside when the instance
 /// moved to a Minecraft version it was not built for.
 pub fn ensure_companion_mod(

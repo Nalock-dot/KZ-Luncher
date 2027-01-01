@@ -61,6 +61,8 @@ pub struct GameInstance {
     pub group: String,
     /// Player's choice for the KZ-Client companion mod in this instance.
     pub kz_client: bool,
+    /// Last FPS profile applied by KZ Turbo ("" when none).
+    pub fps_profile: String,
 }
 
 impl Default for GameInstance {
@@ -80,6 +82,7 @@ impl Default for GameInstance {
             pinned: false,
             group: String::new(),
             kz_client: true,
+            fps_profile: String::new(),
         }
     }
 }
@@ -554,6 +557,7 @@ impl InstanceManager {
             pinned: false,
             group: String::new(),
             kz_client: true,
+            fps_profile: String::new(),
         };
         self.save_instance(&inst)?;
         let mut val = serde_json::to_value(&inst).unwrap_or_else(|_| json!({}));
@@ -879,6 +883,7 @@ impl InstanceManager {
             pinned: false,
             group: src.group,
             kz_client: src.kz_client,
+            fps_profile: src.fps_profile.clone(),
         };
         self.save_instance(&cloned)?;
         Ok(serde_json::to_value(&cloned).unwrap_or_else(|_| json!({})))
@@ -1289,66 +1294,10 @@ impl InstanceManager {
         }
     }
 
-    pub fn list_instance_screenshots(&self, instance_id: &str, limit: usize) -> Vec<Value> {
-        let Some(inst) = self.get_instance(instance_id) else {
-            return vec![];
-        };
-        let ss_dir = self.instance_game_dir(instance_id).join("screenshots");
-        let Ok(rd) = fs::read_dir(&ss_dir) else {
-            return vec![];
-        };
+    /// Captures of these instances, newest first. The pictures are asked one by one, when shown.
+    fn list_screenshots_of(&self, instances: &[GameInstance], limit: usize) -> Vec<Value> {
         let mut items: Vec<(f64, Value)> = Vec::new();
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("png")) != Some(true) {
-                continue;
-            }
-            let Ok(md) = fs::metadata(&p) else { continue };
-            let mtime = md
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs_f64())
-                .unwrap_or(0.0);
-            items.push((
-                mtime,
-                json!({
-                    "instance_id": inst.id,
-                    "instance_name": inst.name,
-                    "filename": e.file_name().to_string_lossy(),
-                    "path": p.to_string_lossy(),
-                    "size_kb": (md.len() / 1024).max(1),
-                    "mtime": mtime,
-                }),
-            ));
-        }
-        items.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        items
-            .into_iter()
-            .take(limit)
-            .map(|(_, mut v)| {
-                let data_url = v
-                    .get("path")
-                    .and_then(|s| s.as_str())
-                    .and_then(|p| fs::read(p).ok())
-                    .map(|raw| {
-                        format!(
-                            "data:image/png;base64,{}",
-                            base64::engine::general_purpose::STANDARD.encode(raw)
-                        )
-                    })
-                    .unwrap_or_default();
-                if let Some(obj) = v.as_object_mut() {
-                    obj.insert("data_url".into(), Value::from(data_url));
-                }
-                v
-            })
-            .collect()
-    }
-
-    pub fn list_all_screenshots(&self, limit: usize) -> Vec<Value> {
-        let mut items: Vec<(f64, Value)> = Vec::new();
-        for inst in self.all_instances_raw() {
+        for inst in instances {
             let ss_dir = self.instance_game_dir(&inst.id).join("screenshots");
             let Ok(rd) = fs::read_dir(&ss_dir) else { continue };
             for e in rd.flatten() {
@@ -1377,27 +1326,31 @@ impl InstanceManager {
             }
         }
         items.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        items
-            .into_iter()
-            .take(limit)
-            .map(|(_, mut v)| {
-                let data_url = v
-                    .get("path")
-                    .and_then(|s| s.as_str())
-                    .and_then(|p| fs::read(p).ok())
-                    .map(|raw| {
-                        format!(
-                            "data:image/png;base64,{}",
-                            base64::engine::general_purpose::STANDARD.encode(raw)
-                        )
-                    })
-                    .unwrap_or_default();
-                if let Some(obj) = v.as_object_mut() {
-                    obj.insert("data_url".into(), Value::from(data_url));
-                }
-                v
-            })
-            .collect()
+        items.into_iter().take(limit).map(|(_, v)| v).collect()
+    }
+
+    pub fn list_instance_screenshots(&self, instance_id: &str, limit: usize) -> Vec<Value> {
+        self.get_instance(instance_id)
+            .map(|inst| self.list_screenshots_of(&[inst], limit))
+            .unwrap_or_default()
+    }
+
+    pub fn list_all_screenshots(&self, limit: usize) -> Vec<Value> {
+        self.list_screenshots_of(&self.all_instances_raw(), limit)
+    }
+
+    /// One capture as a data URL, in full size or as a small picture for the gallery.
+    pub fn screenshot_data_url(&self, file_path: &str, small: bool) -> Result<String, String> {
+        let target = self.resolve_screenshot_path(file_path)?;
+        let raw = if small {
+            crate::thumbnail::png_thumbnail(&target, 480)?
+        } else {
+            fs::read(&target).map_err(|e| e.to_string())?
+        };
+        Ok(format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(raw)
+        ))
     }
 
     fn resolve_screenshot_path(&self, file_path: &str) -> Result<PathBuf, String> {
@@ -1440,6 +1393,10 @@ impl InstanceManager {
             cleaned.push_str(".png");
         }
         let dest = target.parent().unwrap().join(&cleaned);
+        // Windows would silently replace the other capture. Changing only the case stays possible.
+        if dest.exists() && fs::canonicalize(&dest).ok().as_deref() != Some(target.as_path()) {
+            return Err(format!("Une capture s'appelle déjà « {cleaned} ». Choisis un autre nom."));
+        }
         fs::rename(&target, &dest).map_err(|e| e.to_string())?;
         Ok(dest.to_string_lossy().to_string())
     }
@@ -1454,20 +1411,20 @@ impl InstanceManager {
         {
             use std::os::windows::process::CommandExt;
             let target = self.resolve_screenshot_path(file_path)?;
-            if !target.exists() {
-                return Ok(false);
-            }
             let raw_str = target.to_string_lossy();
             let clean_path = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
             // The path travels as an environment variable, never as script text.
-            let ps = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $img = [System.Drawing.Image]::FromFile($env:KZ_SHOT); [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()";
+            let ps = "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $img = [System.Drawing.Image]::FromFile($env:KZ_SHOT); [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()";
             let status = Command::new("powershell")
                 .args(["-NoProfile", "-STA", "-Command", ps])
                 .env("KZ_SHOT", clean_path)
                 .creation_flags(0x0800_0000)
                 .status()
                 .map_err(|e| e.to_string())?;
-            Ok(status.success())
+            if !status.success() {
+                return Err("L'image est abîmée ou le presse-papiers est occupé.".to_string());
+            }
+            Ok(true)
         }
     }
 

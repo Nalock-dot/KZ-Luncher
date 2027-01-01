@@ -203,6 +203,17 @@ pub fn complete_microsoft_device_flow(
     Err("Délai expiré pour la connexion Microsoft.".to_string())
 }
 
+/// What the player reads when Minecraft refuses the login. Mojang answers 403 to apps that are
+/// not on its allow list (https://aka.ms/AppRegInfo). The reason it gives is kept: it tells which case it is.
+pub fn minecraft_login_error(status: u16, reason: &str) -> String {
+    let detail = if reason.is_empty() { format!("code {status}") } else { format!("code {status} : {reason}") };
+    if status == 403 {
+        format!("Mojang refuse la connexion de KZ-Luncher pour le moment. Réessaie plus tard, et si ça continue, envoie ce message sur le Discord K4ZOKU. ({detail})")
+    } else {
+        format!("Minecraft a refusé la connexion. Réessaie dans quelques minutes. ({detail})")
+    }
+}
+
 pub fn exchange_ms_token_for_mc(
     ms_access_token: &str,
     refresh_token: &str,
@@ -257,7 +268,13 @@ pub fn exchange_ms_token_for_mc(
         .send_json(json!({
             "identityToken": format!("XBL3.0 x={uhs};{xsts_token}"),
         }))
-        .map_err(|e| format!("Erreur connexion Minecraft Services : {e}"))?
+        .map_err(|e| match e {
+            ureq::Error::Status(status, resp) => {
+                let body = resp.into_json::<Value>().unwrap_or(Value::Null);
+                minecraft_login_error(status, body.get("errorMessage").and_then(|v| v.as_str()).unwrap_or(""))
+            }
+            e => format!("Erreur connexion Minecraft Services : {e}"),
+        })?
         .into_json()
         .map_err(|e| e.to_string())?;
 

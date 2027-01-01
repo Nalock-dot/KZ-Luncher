@@ -108,6 +108,7 @@ const I18N = {
     instances_sub: "Profils isolés avec logos personnalisables, Vanilla, Fabric, Quilt ou Modpacks.",
     btn_import_mrpack: "Importer .mrpack",
     btn_new_instance: "Nouvelle Instance",
+    btn_add_account: "Ajouter un compte",
     modrinth_title: "Découvrir sur Modrinth",
     modrinth_sub: "Installation en 1 clic avec dépendances automatiques dans",
     btn_search: "Rechercher",
@@ -168,6 +169,7 @@ const I18N = {
     instances_sub: "Isolated profiles with custom logos, Vanilla, Fabric, Quilt, or Modpacks.",
     btn_import_mrpack: "Import .mrpack",
     btn_new_instance: "New Instance",
+    btn_add_account: "Add an account",
     modrinth_title: "Discover on Modrinth",
     modrinth_sub: "1-click installation with automatic dependencies into",
     btn_search: "Search",
@@ -218,7 +220,7 @@ function settleConfirm(answer) {
 }
 
 /** Ask before an action that cannot be undone. Resolves to true only if the user accepts. */
-function askConfirm({ title, text, okLabel = "Supprimer", danger = true }) {
+function askConfirm({ title, text, okLabel = "Supprimer", cancelLabel = "Annuler", danger = true }) {
   settleConfirm(false);
   document.getElementById("confirm-title").textContent = title;
   document.getElementById("confirm-text").textContent = text;
@@ -226,7 +228,9 @@ function askConfirm({ title, text, okLabel = "Supprimer", danger = true }) {
   ok.textContent = okLabel;
   ok.className = danger ? "danger-btn" : "primary-btn";
   document.getElementById("modal-confirm").classList.remove("hidden");
-  document.getElementById("btn-confirm-cancel").focus();
+  const cancel = document.getElementById("btn-confirm-cancel");
+  cancel.textContent = cancelLabel;
+  cancel.focus();
   return new Promise((resolve) => {
     confirmResolver = resolve;
   });
@@ -1392,7 +1396,6 @@ function renderLocker() {
   grid.innerHTML = items
     .map((item) => {
       const isEquipped = eq[item.slot] === item.id;
-      const preview = typeof window.getCosmeticPreviewHtml === "function" ? window.getCosmeticPreviewHtml(item, color) : "";
       return `
       <div class="cos-card rarity-${escapeHtml(item.rarity)} ${isEquipped ? "equipped" : ""}" style="--cos-tint:${escapeHtml(color)}" onclick="toggleCosmeticItem('${jsArg(item.id)}')">
         <div class="cos-rarity-bar"></div>
@@ -1400,19 +1403,47 @@ function renderLocker() {
           <span class="cos-rarity-tag">${escapeHtml(rarityLabels[item.rarity] || item.rarity)}</span>
           ${isEquipped ? `<span class="cos-eq-check" title="Équipé">✓</span>` : `<span class="cos-mode-pill">3D</span>`}
         </div>
-        <div class="cos-preview-stage">${preview}</div>
+        <div class="cos-preview-stage"><img class="cos-thumb" data-cos="${escapeHtml(item.id)}" alt="" /></div>
         <div class="cos-card-name">${escapeHtml(item.name)}</div>
         <div class="cos-card-desc">${escapeHtml(item.desc)}</div>
         <div class="cos-card-cta">${isEquipped ? "Équipé" : "Équiper"}</div>
       </div>`;
     })
     .join("");
+  drawCosmeticPictures(items, color);
 }
+
+/** Draw the pictures of the cards a few at a time, so that the page never freezes. */
+let cosPicturesRun = 0;
+function drawCosmeticPictures(items, color) {
+  const run = ++cosPicturesRun;
+  const byId = Object.fromEntries(items.map((i) => [i.id, i]));
+  const waiting = [...document.querySelectorAll("#locker-grid img[data-cos]")];
+  const step = () => {
+    if (run !== cosPicturesRun) return;
+    const end = performance.now() + 12;
+    while (waiting.length && performance.now() < end) {
+      const img = waiting.shift();
+      const url = window.KzCosmetics?.picture(byId[img.dataset.cos], color);
+      if (url) img.src = url;
+    }
+    if (waiting.length) setTimeout(step, 0);
+  };
+  step();
+}
+
+const BACK_COSMETICS = ["cape", "wings", "outfit_hoodie_kz"];
 
 window.toggleCosmeticItem = async (itemId) => {
   state.cosmetics = await api().equip_cosmetic(itemId);
   syncCosmeticsTo3D();
   renderLocker();
+  // Turn the character to the side where the new item shows.
+  const item = (state.cosmetics.catalog || []).find((c) => c.id === itemId);
+  if (item && state.cosmetics.equipped?.[item.slot] === itemId) {
+    const back = BACK_COSMETICS.includes(item.slot) || BACK_COSMETICS.includes(item.id);
+    document.querySelector(`[data-wcam="${back ? "back" : "iso"}"]`)?.click();
+  }
 };
 
 window.unequipCosmeticSlot = async (slot) => {
@@ -1761,6 +1792,7 @@ function renderSettings() {
   if (syncOpt) syncOpt.checked = Boolean(s.sync_global_options);
   document.getElementById("set-auto-jvm").checked = s.auto_jvm_tuning !== false;
   document.getElementById("set-high-priority").checked = Boolean(s.high_priority);
+  document.getElementById("set-fast-gpu").checked = s.gpu_choice === "on";
   document.getElementById("set-native-frame").checked = Boolean(s.native_window_frame);
   document.body.classList.toggle("native-frame", Boolean(s.native_window_frame));
   document.getElementById("set-lang").value = s.language || "fr";
@@ -1799,6 +1831,24 @@ function renderAccountsModal() {
 }
 
 /* ==================== GAME & INSTANCE ACTIONS ==================== */
+/** Asked once, before the first launch: a Windows setting never changes without the player's yes. */
+async function askGpuChoice() {
+  if (state.settings.gpu_choice) return;
+  const yes = await askConfirm({
+    title: "Utiliser ta meilleure carte graphique ?",
+    text: "Certains PC, surtout les portables, ont deux cartes graphiques. KZ-Luncher peut demander à Windows de lancer Minecraft avec la plus puissante. Ça change un réglage de Windows pour Java. Tu peux revenir en arrière quand tu veux dans Paramètres.",
+    okLabel: "Oui, l'utiliser",
+    cancelLabel: "Non merci",
+    danger: false,
+  });
+  try {
+    state.settings = await api().update_settings({ gpu_choice: yes ? "on" : "off" });
+    document.getElementById("set-fast-gpu").checked = yes;
+  } catch {
+    // Not saved: the launcher changes nothing and asks again next time.
+  }
+}
+
 async function launchCurrent(quickJoinAddress = "") {
   const inst = getActiveInstance();
   if (!inst) return;
@@ -1807,6 +1857,7 @@ async function launchCurrent(quickJoinAddress = "") {
     return;
   }
   state.isLaunching = true;
+  await askGpuChoice();
   renderHome();
   updateGlobalStatus("busy", "Préparation...");
   document.getElementById("launch-progress-wrap").classList.remove("hidden");
@@ -2287,6 +2338,7 @@ async function refreshInstanceWorlds(instanceId) {
 
 window.quickPlayWorld = async (instanceId, folder) => {
   try {
+    await askGpuChoice();
     showToast(`Quick Play : lancement direct sur "${folder}"...`, "info");
     await api().launch_game(instanceId, "", folder);
   } catch (err) {
@@ -2452,7 +2504,53 @@ async function refreshInstanceLogs(instanceId) {
   }
 }
 
+/** Small pictures already received, by capture. */
+const shotThumbs = new Map();
+const shotQueue = [];
+let shotsLoading = 0;
+
+/** Ask for the picture of each card only when it comes near the screen. */
+function loadThumbnails(grid, shots) {
+  const seen = new IntersectionObserver(
+    (entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        seen.unobserve(target);
+        shotQueue.push({ card: target, shot: shots[[...grid.children].indexOf(target)] });
+      }
+      nextThumbnails();
+    },
+    { rootMargin: "300px" }
+  );
+  for (const card of grid.children) seen.observe(card);
+}
+
+/** Four at a time: a long gallery must not slow down a running game. */
+function nextThumbnails() {
+  while (shotsLoading < 4 && shotQueue.length) {
+    const { card, shot } = shotQueue.shift();
+    if (!card.isConnected || !shot) continue;
+    shotsLoading++;
+    showThumbnail(card, shot).finally(() => {
+      shotsLoading--;
+      nextThumbnails();
+    });
+  }
+}
+
+async function showThumbnail(card, shot) {
+  const key = `${shot.path}|${shot.mtime}`;
+  try {
+    if (!shotThumbs.has(key)) shotThumbs.set(key, await api().get_screenshot(shot.path, true));
+    card.querySelector("img").src = shotThumbs.get(key);
+  } catch {
+    card.querySelector("img").classList.add("hidden");
+    card.classList.add("unreadable");
+  }
+}
+
 async function refreshInstanceShots(instanceId) {
+  state.detailShotsInstance = instanceId;
   const grid = document.getElementById("detail-shots-grid");
   grid.innerHTML = `<div class="muted">Chargement des captures...</div>`;
   try {
@@ -2465,14 +2563,15 @@ async function refreshInstanceShots(instanceId) {
       .map(
         (s, idx) => `
         <div class="screenshot-card" onclick="openInstanceShotLightbox(${idx})">
-          <img src="${s.data_url}" alt="${escapeHtml(s.filename)}" />
-          <div class="screenshot-meta">
-            <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(s.filename)}</div>
-            <div class="muted">${s.size_kb} KB</div>
+          <img alt="" />
+          <div class="screenshot-overlay">
+            <strong>${escapeHtml(s.filename)}</strong><br/>
+            <span class="muted">${s.size_kb} KB</span>
           </div>
         </div>`
       )
       .join("");
+    loadThumbnails(grid, state.detailShotsCache);
   } catch {
     grid.innerHTML = `<div class="muted">Impossible de charger les captures.</div>`;
   }
@@ -2480,8 +2579,17 @@ async function refreshInstanceShots(instanceId) {
 
 window.openInstanceShotLightbox = (idx) => {
   state.filteredScreenshots = state.detailShotsCache.slice();
+  state.lightboxInstance = state.detailShotsInstance;
   window.openLightbox(idx);
 };
+
+/** After a capture was renamed or deleted: refresh the page it was opened from. */
+async function refreshShotsPage() {
+  const id = state.lightboxInstance;
+  document.getElementById("modal-lightbox").classList.add("hidden");
+  if (!id) return renderFilteredScreenshots();
+  await Promise.all([refreshInstanceShots(id), refreshInstanceOverview(id)]);
+}
 
 async function refreshQuickOptions(instanceId) {
   const opts = await api().get_quick_options(instanceId);
@@ -2798,6 +2906,7 @@ async function loadScreenshots() {
 }
 
 function renderFilteredScreenshots() {
+  state.lightboxInstance = "";
   const grid = document.getElementById("screenshots-grid");
   const instFilter = document.getElementById("ss-filter-instance").value;
   const q = document.getElementById("ss-search").value.trim().toLowerCase();
@@ -2814,7 +2923,7 @@ function renderFilteredScreenshots() {
     .map(
       (ss, idx) => `
       <div class="screenshot-card" onclick="openLightbox(${idx})">
-        <img src="${ss.data_url}" alt="${escapeHtml(ss.filename)}" />
+        <img alt="" />
         <div class="screenshot-overlay">
           <strong>${escapeHtml(ss.instance_name)}</strong><br/>
           <span class="muted">${escapeHtml(ss.filename)} · ${ss.size_kb} KB</span>
@@ -2822,6 +2931,7 @@ function renderFilteredScreenshots() {
       </div>`
     )
     .join("");
+  loadThumbnails(grid, state.filteredScreenshots);
 }
 
 window.openLightbox = (idx) => {
@@ -2831,7 +2941,15 @@ window.openLightbox = (idx) => {
   const ss = list[safeIdx];
   state.lightboxIdx = safeIdx;
   state.currentLightboxPath = ss.path;
-  document.getElementById("lightbox-img").src = ss.data_url;
+  // The small picture first, then the real one as soon as it is read.
+  const img = document.getElementById("lightbox-img");
+  img.src = shotThumbs.get(`${ss.path}|${ss.mtime}`) || "";
+  api()
+    .get_screenshot(ss.path, false)
+    .then((url) => {
+      if (state.currentLightboxPath === ss.path) img.src = url;
+    })
+    .catch((err) => showToast(`Erreur : ${err.message || err}`, "error"));
   document.getElementById("lightbox-caption").textContent =
     `${ss.instance_name} — ${ss.filename} (${ss.size_kb} KB) [${safeIdx + 1}/${list.length}]`;
   document.getElementById("modal-lightbox").classList.remove("hidden");
@@ -3860,7 +3978,7 @@ function setupEvents() {
       await api().copy_screenshot_clipboard(state.currentLightboxPath);
       showToast("Capture copiée ! Colle-la directement sur Discord (Ctrl+V).", "success");
     } catch (err) {
-      showToast(`Erreur copie : ${err}`, "error");
+      showToast(`Copie impossible : ${err.message || err}`, "error");
     }
   };
   document.getElementById("btn-lightbox-rename").onclick = async () => {
@@ -3870,11 +3988,10 @@ function setupEvents() {
     if (!nextName || nextName.trim() === ss.filename) return;
     try {
       state.screenshots = await api().rename_screenshot(ss.path, nextName.trim());
-      renderFilteredScreenshots();
-      document.getElementById("modal-lightbox").classList.add("hidden");
+      await refreshShotsPage();
       showToast("Capture renommée !", "success");
     } catch (err) {
-      showToast(`Erreur : ${err}`, "error");
+      showToast(`Erreur : ${err.message || err}`, "error");
     }
   };
   document.getElementById("btn-lightbox-delete").onclick = async () => {
@@ -3885,10 +4002,13 @@ function setupEvents() {
       text: "L'image sera supprimée définitivement.",
     });
     if (!accepted) return;
-    state.screenshots = await api().delete_screenshot(path);
-    renderFilteredScreenshots();
-    document.getElementById("modal-lightbox").classList.add("hidden");
-    showToast("Capture supprimée");
+    try {
+      state.screenshots = await api().delete_screenshot(path);
+      await refreshShotsPage();
+      showToast("Capture supprimée");
+    } catch (err) {
+      showToast(`Suppression impossible : ${err.message || err}`, "error");
+    }
   };
   document.getElementById("btn-lightbox-folder").onclick = () => {
     if (state.currentLightboxPath) api().open_file_location(state.currentLightboxPath);
@@ -3977,6 +4097,7 @@ function setupEvents() {
       sync_global_options: Boolean(document.getElementById("set-sync-global-options")?.checked),
       auto_jvm_tuning: document.getElementById("set-auto-jvm").checked,
       high_priority: document.getElementById("set-high-priority").checked,
+      gpu_choice: document.getElementById("set-fast-gpu").checked ? "on" : state.settings.gpu_choice && "off",
       native_window_frame: document.getElementById("set-native-frame").checked,
       language: document.getElementById("set-lang").value,
       discord_rpc: document.getElementById("set-discord-rpc").checked,
@@ -4110,11 +4231,13 @@ function setupEvents() {
       renderProfilePopout();
     };
   });
-  document.getElementById("btn-pp-switch-account").onclick = () => {
+  const openAccounts = () => {
     document.getElementById("profile-popout").classList.add("hidden");
     renderAccountsModal();
     document.getElementById("modal-accounts").classList.remove("hidden");
   };
+  document.getElementById("btn-pp-switch-account").onclick = openAccounts;
+  document.getElementById("btn-add-account").onclick = openAccounts;
   document.getElementById("btn-pp-copy-id").onclick = () => {
     const acc = state.activeAccount;
     if (acc) {

@@ -1,6 +1,6 @@
 [package]
 name = "kz-luncher"
-version = "2.3.4"
+version = "2.3.5"
 edition = "2021"
 description = "KZ-Luncher v2.3 — Native Rust Minecraft Launcher with WebView2 & KZ-Client Companion Sync"
 
@@ -45,7 +45,16 @@ windows-sys = { version = "0.59", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Registry",
 ] }
+png = "0.18"
+
+# Decoding captures is the only heavy computation here: speed first.
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
 
 [profile.release]
 opt-level = "s"

@@ -5,6 +5,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use crate::companion::companion_shows_fps;
+use crate::display::primary_refresh_rate;
+
 pub const ULTRA_FPS_MODS: &[(&str, &str)] = &[
     ("fabric-api", "Fabric API"),
     ("sodium", "Sodium (Moteur OpenGL ultra-rapide)"),
@@ -21,6 +24,8 @@ pub const ULTRA_FPS_MODS: &[(&str, &str)] = &[
     ("sodium-extra", "Sodium Extra (Compteur FPS & options)"),
     ("reeses-sodium-options", "Reese's Sodium Options (Menu propre)"),
     ("iris", "Iris Shaders (Support Shaders haute perf)"),
+    ("scalablelux", "ScalableLux (Calcul de la lumière)"),
+    ("particle-core", "Particle Core (Particules allégées)"),
 ];
 
 pub struct ProfileSpec {
@@ -63,8 +68,8 @@ pub fn get_profile_spec(key: &str) -> Option<ProfileSpec> {
             show_fps: true,
         }),
         "balanced" => Some(ProfileSpec {
-            label: "Fluide & Beau (Compatible Stream)",
-            description: "Équilibre parfait (144 FPS cap pour garder du GPU libre pour Discord/OBS).",
+            label: "Fluide & Beau",
+            description: "Rendu propre, FPS réglés sur la fréquence de ton écran.",
             options: &[
                 ("enableVsync", "false"),
                 ("maxFps", "144"),
@@ -84,7 +89,7 @@ pub fn get_profile_spec(key: &str) -> Option<ProfileSpec> {
             sodium_weather: "DEFAULT",
             sodium_leaves: "DEFAULT",
             sodium_vignette: true,
-            iris_max_shadow_distance: None,
+            iris_max_shadow_distance: Some(16),
             show_fps: true,
         }),
         "stream" => Some(ProfileSpec {
@@ -134,7 +139,7 @@ pub fn get_profile_spec(key: &str) -> Option<ProfileSpec> {
             sodium_weather: "FANCY",
             sodium_leaves: "FANCY",
             sodium_vignette: true,
-            iris_max_shadow_distance: None,
+            iris_max_shadow_distance: Some(32),
             show_fps: true,
         }),
         _ => None,
@@ -287,6 +292,11 @@ fn set_properties_key(path: &Path, key: &str, value: &str) -> bool {
     changed
 }
 
+/// Closest FPS limit Minecraft accepts (steps of 10, up to 260) for a screen's refresh rate.
+pub fn fps_cap_for(refresh_hz: Option<u32>) -> u32 {
+    ((refresh_hz.unwrap_or(144) + 1) / 10 * 10).clamp(60, 260)
+}
+
 pub fn apply_performance_profile(instance_dir: &Path, profile_key: &str) -> Result<Value, String> {
     let Some(profile) = get_profile_spec(profile_key) else {
         return Err(format!("Profil inconnu : {profile_key}"));
@@ -299,6 +309,9 @@ pub fn apply_performance_profile(instance_dir: &Path, profile_key: &str) -> Resu
     let mut opts = HashMap::new();
     for (k, v) in profile.options {
         opts.insert((*k).to_string(), (*v).to_string());
+    }
+    if profile_key == "balanced" {
+        opts.insert("maxFps".into(), fps_cap_for(primary_refresh_rate()).to_string());
     }
     merge_minecraft_options(&instance_dir.join("options.txt"), &opts);
 
@@ -358,8 +371,9 @@ pub fn apply_performance_profile(instance_dir: &Path, profile_key: &str) -> Resu
         extra_existing,
         json!({
             "extra_settings": {
-                "show_fps": profile.show_fps,
-                "show_fps_extended": true,
+                // One FPS counter is enough.
+                "show_fps": profile.show_fps && !companion_shows_fps(instance_dir),
+                "show_f_p_s_extended": true,
                 "overlay_corner": "TOP_LEFT",
                 "text_contrast": "SHADOW",
             }

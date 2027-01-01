@@ -345,7 +345,13 @@ impl LauncherApi {
             }
             "update_settings" => {
                 let updates = arg_map(args, 0);
-                let updated = self.config.lock().unwrap().update_settings(&updates);
+                let (updated, root) = {
+                    let mut cfg = self.config.lock().unwrap();
+                    (cfg.update_settings(&updates), cfg.root_dir.clone())
+                };
+                if updated.gpu_choice != "on" {
+                    crate::display::undo_fast_gpu(&root);
+                }
                 self.sync_companion_all();
                 self.discord.set_client_id(&updated.discord_app_id);
                 if updated.discord_rpc && !updated.discord_app_id.is_empty() {
@@ -836,6 +842,10 @@ impl LauncherApi {
                 ))
             }
             "list_screenshots" => Ok(Value::Array(self.instances.list_all_screenshots(60))),
+            "get_screenshot" => {
+                let small = args.get(1).and_then(|v| v.as_bool()).unwrap_or(false);
+                self.instances.screenshot_data_url(&arg_str(args, 0, ""), small).map(Value::from)
+            }
             "delete_screenshot" => {
                 let fp = arg_str(args, 0, "");
                 self.instances.delete_screenshot(&fp)?;
@@ -1500,7 +1510,13 @@ impl LauncherApi {
                         "total": 100,
                     }),
                 );
+                // Same as at launch, so that the profile knows whether KZ-Client shows the FPS.
+                let _ = ensure_companion_mod(&gdir, &current.loader, &current.mc_version, current.kz_client);
                 let prof_res = apply_performance_profile(&gdir, &profile)?;
+                if let Some(mut inst) = api.instances.get_instance(&instance_id) {
+                    inst.fps_profile = profile.clone();
+                    api.instances.save_instance(&inst)?;
+                }
                 let mut m = Map::new();
                 m.insert("auto_jvm_tuning".into(), Value::Bool(true));
                 let updated_settings = api.config.lock().unwrap().update_settings(&m);

@@ -206,3 +206,200 @@ fn impossible_values_are_refused() {
     assert_eq!(accounts(), count + 1);
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn a_new_mod_version_replaces_the_old_one() {
+    use std::io::Write;
+    let dir = temp_dir("versions");
+    let jar = |name: &str, file: &str, meta: &str| {
+        let mut zip = zip::ZipWriter::new(fs::File::create(dir.join(name)).unwrap());
+        zip.start_file(file, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(meta.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    };
+    jar("fast-1.9.jar", "fabric.mod.json", r#"{"id":"Fast"}"#);
+    jar("fast-1.10.jar", "fabric.mod.json", r#"{"id":"fast"}"#);
+    jar("fast-quilt.jar", "quilt.mod.json", r#"{"quilt_loader":{"id":"fast"}}"#);
+    jar("fast-off.jar.disabled", "fabric.mod.json", r#"{"id":"fast"}"#);
+    jar("faster.jar", "fabric.mod.json", r#"{"id":"faster"}"#);
+    fs::write(dir.join("broken.jar"), b"not a zip").unwrap();
+
+    let mut removed = kz_luncher::modrinth::remove_other_versions(&dir.join("fast-1.10.jar"));
+    removed.sort();
+    assert_eq!(removed, ["fast-1.9.jar", "fast-quilt.jar"]);
+    for kept in ["fast-1.10.jar", "fast-off.jar.disabled", "faster.jar", "broken.jar"] {
+        assert!(dir.join(kept).exists(), "{kept}");
+    }
+    // An unreadable file never causes a deletion.
+    assert!(kz_luncher::modrinth::remove_other_versions(&dir.join("broken.jar")).is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fps_profiles_follow_the_screen_and_the_choice() {
+    use kz_luncher::optimizer::{apply_performance_profile, fps_cap_for};
+    let caps = [None, Some(59), Some(60), Some(144), Some(165), Some(239), Some(360), Some(30)].map(fps_cap_for);
+    assert_eq!(caps, [140, 60, 60, 140, 160, 240, 260, 60]);
+
+    let dir = temp_dir("profiles");
+    fs::create_dir_all(dir.join("config")).unwrap();
+    let iris = dir.join("config").join("iris.properties");
+    fs::write(&iris, "enableShaders=true\nmaxShadowRenderDistance=32\n").unwrap();
+    for (profile, shadows) in [("stream", "8"), ("ultra", "32"), ("balanced", "16")] {
+        apply_performance_profile(&dir, profile).unwrap();
+        let text = fs::read_to_string(&iris).unwrap();
+        assert!(text.contains(&format!("maxShadowRenderDistance={shadows}")), "{profile}: {text}");
+        assert!(text.contains("enableShaders=true"));
+    }
+    let home = kz_luncher::display::java_home_in("Property settings:\n    java.home = C:\\Java Zoé\\jdk-21\n    x = y");
+    assert_eq!(home, Some("C:\\Java Zoé\\jdk-21".into()));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(windows)]
+#[test]
+fn the_graphics_card_choice_can_be_undone() {
+    use kz_luncher::display::{prefer_fast_gpu, undo_fast_gpu};
+    use std::process::Command;
+    const KEY: &str = "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences";
+    let reg = |args: &[&str]| {
+        let out = Command::new("reg").args(args).output().unwrap();
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string())
+    };
+    let dir = temp_dir("gpu");
+    // Two fake Java installs: nothing else on this PC uses these paths.
+    let java = |name: &str| {
+        fs::create_dir_all(dir.join(name).join("lib")).unwrap();
+        dir.join(name).join("bin").join("javaw.exe")
+    };
+    let (a, b) = (java("a"), java("b"));
+    let (sa, sb) = (a.to_string_lossy().to_string(), b.to_string_lossy().to_string());
+    let value = |p: &str| reg(&["query", KEY, "/v", p]);
+
+    assert!(prefer_fast_gpu(&a, &dir));
+    assert!(value(&sa).unwrap().contains("GpuPreference=2;"));
+    assert!(!prefer_fast_gpu(&a, &dir), "already set");
+    // A choice made in Windows is kept, before and after.
+    reg(&["add", KEY, "/v", &sb, "/d", "GpuPreference=1;", "/f"]).unwrap();
+    assert!(!prefer_fast_gpu(&b, &dir));
+    undo_fast_gpu(&dir);
+    assert!(value(&sa).is_none());
+    assert!(value(&sb).unwrap().contains("GpuPreference=1;"));
+    // Changed in Windows after the launcher's choice: kept as well.
+    assert!(prefer_fast_gpu(&a, &dir));
+    reg(&["add", KEY, "/v", &sa, "/d", "GpuPreference=1;", "/f"]).unwrap();
+    undo_fast_gpu(&dir);
+    assert!(value(&sa).unwrap().contains("GpuPreference=1;"));
+
+    for p in [&sa, &sb] {
+        reg(&["delete", KEY, "/v", p, "/f"]).unwrap();
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_login_refused_by_mojang_is_explained() {
+    use kz_luncher::auth::minecraft_login_error;
+    let refused = minecraft_login_error(403, "Invalid app registration");
+    assert!(refused.contains("Mojang") && refused.contains("Invalid app registration"));
+    assert!(!minecraft_login_error(503, "").contains("autorisé"));
+}
+
+fn write_png(path: &Path, w: u32, h: u32, color: png::ColorType, pixel: &[u8]) {
+    let mut enc = png::Encoder::new(File::create(path).unwrap(), w, h);
+    enc.set_color(color);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(&pixel.repeat((w * h) as usize)).unwrap();
+}
+
+#[test]
+fn captures_are_never_lost_or_wrongly_reported() {
+    let tmp = temp_dir("captures");
+    let mgr = InstanceManager::new(tmp.join("instances"));
+    let id = mgr.list_instances()[0]["id"].as_str().unwrap().to_string();
+    let dir = mgr.instance_game_dir(&id).join("screenshots");
+    fs::create_dir_all(&dir).unwrap();
+    let (a, b, broken) = (dir.join("a.png"), dir.join("b.png"), dir.join("broken.png"));
+    write_png(&a, 1920, 1080, png::ColorType::Rgb, &[200, 10, 30]);
+    write_png(&b, 7, 5, png::ColorType::GrayscaleAlpha, &[90, 255]);
+    fs::write(&broken, "not a picture").unwrap();
+    let path = |p: &Path| p.to_string_lossy().to_string();
+
+    // A name already taken is refused, and both pictures stay.
+    let before = fs::read(&b).unwrap();
+    assert!(mgr.rename_screenshot(&path(&a), "b").unwrap_err().contains("déjà"));
+    assert!(a.exists() && fs::read(&b).unwrap() == before);
+    let upper = mgr.rename_screenshot(&path(&a), "A").unwrap();
+    assert!(upper.ends_with("A.png"));
+
+    // The list is light; pictures come one by one, small first.
+    let list = mgr.list_all_screenshots(60);
+    assert_eq!(list.len(), 3);
+    assert!(list.iter().all(|s| s.get("data_url").is_none()));
+    let thumb = |p: &Path| kz_luncher::thumbnail::png_thumbnail(p, 480);
+    let size_and_pixel = |data: &[u8]| {
+        let mut r = png::Decoder::new(std::io::Cursor::new(data)).read_info().unwrap();
+        let mut buf = vec![0; r.output_buffer_size().unwrap()];
+        r.next_frame(&mut buf).unwrap();
+        (r.info().width, r.info().height, [buf[0], buf[1], buf[2]])
+    };
+    assert_eq!(size_and_pixel(&thumb(&a).unwrap()), (480, 270, [200, 10, 30]));
+    assert_eq!(size_and_pixel(&thumb(&b).unwrap()), (7, 5, [90, 90, 90]));
+    assert!(mgr.screenshot_data_url(&path(&a), false).unwrap().starts_with("data:image/png;base64,"));
+
+    // A broken picture gives an error, not a false success (and leaves the clipboard alone).
+    assert!(thumb(&broken).is_err());
+    #[cfg(windows)]
+    assert!(mgr.copy_screenshot_to_clipboard(&path(&broken)).is_err());
+
+    // Nothing outside the instances can be read.
+    let outside = tmp.join("private.png");
+    write_png(&outside, 2, 2, png::ColorType::Rgb, &[1, 2, 3]);
+    assert!(mgr.screenshot_data_url(&path(&outside), false).is_err());
+    assert!(mgr.screenshot_data_url(&path(&outside), true).is_err());
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// The launcher preview and the mod must show the same models, and every item must have one.
+#[test]
+fn cosmetics_look_the_same_in_game() {
+    let js = include_str!("../../frontend/cosmetics-models.js");
+    let json = include_str!("../../companion-mod/src/main/resources/assets/kzclient/cosmetics.json");
+    let in_launcher = js.split_once("window.KZ_COSMETIC_MODELS = ").unwrap().1.trim().trim_end_matches(';');
+    assert!(in_launcher == json.trim(), "run: node tools/build-cosmetics.mjs");
+
+    let jar = std::io::Cursor::new(kz_luncher::companion::BUNDLED_COMPANION_JAR_BYTES);
+    let mut in_mod = String::new();
+    let mut archive = zip::ZipArchive::new(jar).unwrap();
+    std::io::Read::read_to_string(&mut archive.by_name("assets/kzclient/cosmetics.json").unwrap(), &mut in_mod).unwrap();
+    let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let models = parse(json);
+    assert!(parse(&in_mod) == models, "the bundled mod is older than the models");
+
+    let catalog = kz_luncher::cosmetics::cosmetic_catalog();
+    assert_eq!(catalog.len(), models["items"].as_object().unwrap().len());
+    for item in catalog {
+        assert!(!models["items"][&item.id].as_array().unwrap().is_empty(), "{}", item.id);
+    }
+}
+
+#[test]
+fn only_one_fps_counter() {
+    use kz_luncher::companion::{sync_file_path, DEPLOYED_JAR_NAME};
+    use kz_luncher::optimizer::apply_performance_profile;
+    let dir = std::env::temp_dir().join(format!("kz-fps-counter-{}", std::process::id()));
+    fs::create_dir_all(dir.join("mods")).unwrap();
+    let counter = || {
+        apply_performance_profile(&dir, "balanced").unwrap();
+        let text = fs::read_to_string(dir.join("config/sodium-extra-options.json")).unwrap();
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()["extra_settings"]["show_fps"].as_bool().unwrap()
+    };
+    assert!(counter(), "without KZ-Client");
+    fs::write(dir.join("mods").join(DEPLOYED_JAR_NAME), "x").unwrap();
+    assert!(!counter(), "KZ-Client already shows the FPS");
+    fs::write(sync_file_path(&dir), r#"{"hud":{"fps":false}}"#).unwrap();
+    assert!(counter(), "FPS turned off in KZ-Client");
+    fs::write(sync_file_path(&dir), r#"{"hud":{"enabled":false}}"#).unwrap();
+    assert!(counter(), "KZ-Client display turned off");
+    fs::remove_dir_all(&dir).unwrap();
+}

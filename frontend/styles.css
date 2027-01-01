@@ -611,6 +611,31 @@ body {
   opacity: 0.7;
 }
 
+.add-account-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.add-account-btn:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: var(--accent);
+  color: var(--text-main);
+}
+.add-account-btn svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
 .theme-dots {
   display: flex;
   align-items: center;
@@ -2115,6 +2140,15 @@ button:focus-visible {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.screenshot-card.unreadable::before {
+  content: "Image illisible";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  font-size: 12px;
 }
 .screenshot-overlay {
   position: absolute;
@@ -3944,91 +3978,51 @@ input[type="range"] {
 }
 
 /* ==================== K4ZOKU COSMETIC LOCKER & 3D COSMETICS ==================== */
-@keyframes mc3dCapeFlow {
-  0%, 100% { transform: rotateX(-12deg); }
-  50% { transform: rotateX(-24deg); }
-}
-@keyframes mc3dWingFlapL {
-  0%, 100% { transform: rotateY(22deg) rotateZ(-4deg); }
-  50% { transform: rotateY(50deg) rotateZ(4deg); }
-}
-@keyframes mc3dWingFlapR {
-  0%, 100% { transform: rotateY(-22deg) rotateZ(4deg); }
-  50% { transform: rotateY(-50deg) rotateZ(-4deg); }
-}
-@keyframes mc3dHaloBob {
-  0%, 100% { transform: rotateX(90deg) translateZ(0px); }
-  50% { transform: rotateX(90deg) translateZ(5px); }
-}
-@keyframes mc3dAuraSpin {
-  from { transform: rotateZ(0deg); }
-  to { transform: rotateZ(360deg); }
-}
-@keyframes mc3dOrbitSpin {
-  from { transform: rotateY(0deg); }
-  to { transform: rotateY(360deg); }
-}
-
-.mc3d-cape-swing {
-  transform-style: preserve-3d;
-  transform-origin: 0 0;
-  transform: rotateX(-14deg);
-  animation: mc3dCapeFlow 2.2s ease-in-out infinite;
-}
-.mc3d-walking .mc3d-cape-swing {
-  animation-duration: 1.2s;
-}
-.mc3d-running .mc3d-cape-swing {
-  animation-duration: 0.65s;
-}
-.mc3d-wing-flap {
-  transform-style: preserve-3d;
-  transform-origin: 0 0;
-}
-.mc3d-wing-l .mc3d-wing-flap {
-  animation: mc3dWingFlapL 2.4s ease-in-out infinite;
-}
-.mc3d-wing-r .mc3d-wing-flap {
-  animation: mc3dWingFlapR 2.4s ease-in-out infinite;
-}
-.mc3d-wing-panel {
+/* Cosmetics on the 3D character. Same movements as KzCosmeticsLayer.java in the mod. */
+.kzc-part {
   position: absolute;
-  top: 0;
   left: 0;
+  top: 0;
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+.kzc-plane {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
   background-size: 100% 100%;
   image-rendering: pixelated;
-  backface-visibility: visible;
-  pointer-events: none;
 }
-.mc3d-cos-halo {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border-radius: 50%;
-  border: 3px solid var(--accent);
-  animation: mc3dHaloBob 2.4s ease-in-out infinite;
-  pointer-events: none;
-}
-.mc3d-aura-ring {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border-radius: 50%;
-  border: 2.5px dashed var(--accent);
-  animation: mc3dAuraSpin 7s linear infinite;
-  pointer-events: none;
-}
-.mc3d-aura-orbit {
-  animation: mc3dOrbitSpin 5.5s linear infinite;
-  pointer-events: none;
-}
-.mc3d-aura-spark {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border-radius: 2px;
-  pointer-events: none;
-}
+@keyframes kzcCape { 0%, 100% { transform: rotateX(-7deg); } 50% { transform: rotateX(-13deg); } }
+@keyframes kzcSway { 0%, 100% { transform: rotateX(2.2deg); } 50% { transform: rotateX(-4deg); } }
+@keyframes kzcFlapL { 0%, 100% { transform: rotateY(14deg); } 50% { transform: rotateY(38deg); } }
+@keyframes kzcFlapR { 0%, 100% { transform: rotateY(-14deg); } 50% { transform: rotateY(-38deg); } }
+@keyframes kzcTipL { 0%, 100% { transform: rotateY(-20deg); } 50% { transform: rotateY(10deg); } }
+@keyframes kzcTipR { 0%, 100% { transform: rotateY(20deg); } 50% { transform: rotateY(-10deg); } }
+@keyframes kzcBlade { 0%, 100% { transform: rotateZ(-2.5deg); } 50% { transform: rotateZ(2.5deg); } }
+@keyframes kzcBob { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(calc(-1 * var(--kzc-bob, 2px))); } }
+@keyframes kzcTwinkle { 0%, 100% { transform: rotateZ(-14deg) scale3d(0.86, 0.86, 1); } 50% { transform: rotateZ(14deg) scale3d(1.1, 1.1, 1); } }
+@keyframes kzcEar { 0%, 84%, 100% { transform: rotateZ(0deg); } 90% { transform: rotateZ(7deg); } 95% { transform: rotateZ(-3deg); } }
+@keyframes kzcTurn { to { transform: rotateZ(360deg); } }
+@keyframes kzcSpin { to { transform: rotateY(-360deg); } }
+@keyframes kzcSpinR { to { transform: rotateY(360deg); } }
+.kzc-cape { animation: kzcCape 3s ease-in-out infinite; }
+.kzc-sway { animation: kzcSway 3s ease-in-out infinite; }
+.kzc-flapL { animation: kzcFlapL 2.8s ease-in-out infinite; }
+.kzc-flapR { animation: kzcFlapR 2.8s ease-in-out infinite; }
+.kzc-tipL { animation: kzcTipL 2.8s ease-in-out -0.5s infinite; }
+.kzc-tipR { animation: kzcTipR 2.8s ease-in-out -0.5s infinite; }
+.kzc-blade { animation: kzcBlade 2.8s ease-in-out infinite; }
+.kzc-bob { animation: kzcBob 3s ease-in-out infinite; }
+.kzc-twinkle { animation: kzcTwinkle 2.6s ease-in-out infinite; }
+.kzc-ear { animation: kzcEar 5s ease-in-out infinite; }
+.kzc-turn { animation: kzcTurn 18s linear infinite; }
+.kzc-spin { animation: kzcSpin 12s linear infinite; }
+.kzc-spinR { animation: kzcSpinR 16s linear infinite; }
+.mc3d-walking .kzc-cape, .mc3d-walking .kzc-sway { animation-duration: 1.8s; }
+.mc3d-running .kzc-cape, .mc3d-running .kzc-sway { animation-duration: 0.9s; }
+.mc3d-running .kzc-flapL, .mc3d-running .kzc-flapR { animation-duration: 1.4s; }
 
 /* Lunar Client GOAT-Tier Locker Panel */
 #wardrobe-skin-3d {
@@ -4310,7 +4304,7 @@ input[type="range"] {
 }
 
 .cos-preview-stage {
-  height: 86px;
+  height: 112px;
   border-radius: var(--radius-sm);
   background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--cos-tint, var(--accent)) 12%, transparent) 0%, var(--bg-chrome) 76%);
   border: 1px solid var(--border);
@@ -4325,56 +4319,10 @@ input[type="range"] {
 .cos-card:hover .cos-preview-stage > * {
   transform: scale(1.1);
 }
-.cos-thumb-pixel {
-  height: 64px;
-  image-rendering: pixelated;
-  border-radius: 2px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
-}
-.cos-thumb-wings {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.cos-thumb-wing-l,
-.cos-thumb-wing-r {
-  width: 36px;
-  height: 36px;
-  image-rendering: pixelated;
-}
-.cos-thumb-wing-l {
-  transform: scaleX(-1);
-}
-.cos-thumb-crown {
-  width: 52px;
-  height: 20px;
-  image-rendering: pixelated;
-}
-.cos-thumb-halo {
-  width: 40px;
-  height: 14px;
-  border-radius: 50%;
-  border: 3px solid var(--accent);
-}
-.cos-thumb-band {
-  width: 50px;
-  height: 15px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.cos-thumb-visor {
-  width: 48px;
-  height: 13px;
-  border-radius: 4px;
-}
-.cos-thumb-mask {
-  width: 46px;
-  height: 19px;
-  border-radius: 4px 4px 10px 10px;
-  background: #14161e;
-  border: 1px solid #2d3242;
+.cos-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 .cos-card-name {
   font-size: 12.5px;

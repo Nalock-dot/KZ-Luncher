@@ -138,6 +138,11 @@
           <button class="theme-dot hidden" id="dot-theme-cozy" data-quick-theme="cozy" style="background:#f472b6" title="Cozy Pastel"></button>
         </div>
 
+        <button type="button" class="add-account-btn" id="btn-add-account">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="16" y1="11" x2="22" y2="11"/></svg>
+          <span data-i18n="btn_add_account">Ajouter un compte</span>
+        </button>
+
         <div class="profile-anchor">
           <!-- Discord-style Bottom-Left Profile Popout -->
           <div class="profile-popout hidden" id="profile-popout">
@@ -1309,6 +1314,13 @@
                 </div>
                 <input type="checkbox" id="set-high-priority" class="switch" />
               </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-title">Carte graphique la plus puissante</div>
+                  <div class="muted">Utile sur un PC qui a deux cartes graphiques. Change un réglage de Windows pour Java, remis comme avant si tu désactives</div>
+                </div>
+                <input type="checkbox" id="set-fast-gpu" class="switch" />
+              </div>
 
               <div class="form-group">
                 <label>Arguments JVM personnalisés (utilisés si Auto-JVM désactivé)</label>
@@ -1737,7 +1749,7 @@
           <div class="turbo-row-body">
             <div class="turbo-row-top">
               <span class="turbo-title">Fluide &amp; Beau (Recommandé)</span>
-              <span class="hero-badge">12 Chunks · 144 FPS</span>
+              <span class="hero-badge">12 Chunks · FPS de ton écran</span>
             </div>
             <div class="muted">Rendu propre, Sodium multi-cœurs sans saccades pour jouer en haute fluidité.</div>
           </div>
@@ -1769,8 +1781,8 @@
       <div class="turbo-summary-box">
         <div class="toggle-row">
           <div>
-            <div class="toggle-title">Installer la suite de 12 mods FPS</div>
-            <div class="muted">Sodium, Lithium, FerriteCore, ImmediatelyFast, Entity Culling, ModernFix, BadOptimizations, Sodium Extra...</div>
+            <div class="toggle-title">Installer la suite de 14 mods FPS</div>
+            <div class="muted">Sodium, Lithium, FerriteCore, ImmediatelyFast, Entity Culling, ModernFix, ScalableLux, Particle Core... Les anciennes versions sont remplacées.</div>
           </div>
           <input type="checkbox" id="turbo-install-mods" class="switch" checked />
         </div>
@@ -1873,6 +1885,8 @@
 
   <div class="toast-container" id="toast-container"></div>
 
+  <script src="cosmetics-models.js"></script>
+  <script src="cosmetics3d.js"></script>
   <script src="skin3d.js"></script>
   <script src="app.js"></script>
 </body>

@@ -9,7 +9,8 @@ use crate::instances::{
     save_instance_options_to_global, sync_global_options_to_instance, GameInstance, InstanceManager,
 };
 use crate::java_manager::{install_temurin_jre, probe_java_executable, select_best_java};
-use crate::modrinth::install_project_to_instance;
+use crate::modrinth::{install_project_to_instance, read_mod_id};
+use crate::display::prefer_fast_gpu;
 use crate::mojang::{
     check_rules, get_os_arch, get_os_name, maven_artifact_key, maven_name_to_path, MojangClient,
     ProgressCb,
@@ -623,22 +624,7 @@ pub fn detect_mod_conflicts(game_dir: &Path) -> Vec<Value> {
             continue;
         }
         filenames.push(fname.clone());
-        let mut mod_id = String::new();
-        if let Ok(file) = File::open(&p) {
-            if let Ok(mut zf) = ZipArchive::new(file) {
-                if let Ok(f) = zf.by_name("fabric.mod.json") {
-                    let mut buf = String::new();
-                    if f.take(MAX_MOD_METADATA_BYTES).read_to_string(&mut buf).is_ok() {
-                        if let Ok(v) = serde_json::from_str::<Value>(&buf) {
-                            if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
-                                mod_id = id.to_ascii_lowercase();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if !mod_id.is_empty() {
+        if let Some(mod_id) = read_mod_id(&p) {
             by_id.entry(mod_id).or_default().push(fname);
         }
     }
@@ -876,8 +862,13 @@ pub fn prepare_and_spawn_minecraft(
         let detail = conflict.get("detail").and_then(|v| v.as_str()).unwrap_or("");
         log_cb(format!("[KZ Conflit] {title} — {detail}"));
     }
-    for fix_note in ensure_stream_compatible_config(&game_dir) {
-        log_cb(format!("[KZ Stream-Fix] {fix_note}"));
+    if instance.fps_profile == "stream" {
+        for fix_note in ensure_stream_compatible_config(&game_dir) {
+            log_cb(format!("[KZ Stream-Fix] {fix_note}"));
+        }
+    }
+    if config.settings.gpu_choice == "on" && prefer_fast_gpu(Path::new(&java_exe), &config.root_dir) {
+        log_cb("[KZ Turbo] Windows utilisera la carte graphique la plus puissante pour Minecraft.".to_string());
     }
 
     if companion_enabled && (instance.loader == "fabric" || instance.loader == "quilt") {
