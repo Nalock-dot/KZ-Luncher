@@ -340,6 +340,11 @@ impl ConfigManager {
             }
         }
 
+        // Without it, the launcher could neither announce its updates nor show its news.
+        if parsed.settings.github_repo.trim().is_empty() {
+            parsed.settings.github_repo = default_repo();
+        }
+
         if parsed.settings.azure_client_id.trim().is_empty() {
             parsed.settings.azure_client_id = DEFAULT_AZURE_CLIENT_ID.to_string();
         }

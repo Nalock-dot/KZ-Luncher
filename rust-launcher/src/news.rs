@@ -1,5 +1,6 @@
-//! Official Mojang Java patch notes, Modrinth trending mods, YouTube Atom & CurseForge RSS feeds.
+//! Official Mojang Java patch notes, Modrinth trending mods, YouTube Atom feed & KZ-Luncher release notes.
 
+use crate::updater::{is_valid_repo_slug, parse_semver, APP_VERSION};
 use crate::http_util::{get_json, get_text, http_agent};
 use regex::Regex;
 use roxmltree::Document;
@@ -12,9 +13,11 @@ use std::time::SystemTime;
 const PATCH_NOTES_URL: &str = "https://launchercontent.mojang.com/v2/javaPatchNotes.json";
 const IMAGE_BASE_URL: &str = "https://launchercontent.mojang.com";
 const NEWS_CACHE_TTL_SECS: u64 = 3600;
-const DEFAULT_YT_CHANNELS: &[&str] = &["UC1sELGmy5jp5fQUugmuYlXQ"];
-const CURSEFORGE_BLOG_RSS: &str = "https://blog.curseforge.com/rss/";
-const MC_COMMUNITY_RSS: &str = "https://www.minecraft.net/en-us/feeds/community-content/rss";
+/// The K4ZOKU channel: its long videos only, then everything if YouTube does not serve that list.
+const YT_FEEDS: &[&str] = &[
+    "https://www.youtube.com/feeds/videos.xml?playlist_id=UULFyCbFUF-IljECMrs7A_ofqw",
+    "https://www.youtube.com/feeds/videos.xml?channel_id=UCyCbFUF-IljECMrs7A_ofqw",
+];
 
 fn strip_html(html: &str) -> String {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -261,6 +264,15 @@ pub fn parse_youtube_atom_feed(xml_text: &str, limit: usize) -> Vec<Value> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "YouTube".to_string());
 
+    // The list of long videos is named after the list: the author is the channel.
+    let channel_title = root
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "name")
+        .and_then(|n| n.text())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(channel_title);
+
     let mut videos = Vec::new();
     for entry in root
         .children()
@@ -335,7 +347,7 @@ pub fn parse_youtube_atom_feed(xml_text: &str, limit: usize) -> Vec<Value> {
 }
 
 pub fn fetch_youtube_videos(cache_dir: Option<&Path>, limit: usize) -> Vec<Value> {
-    let cache_file = cache_dir.map(|d| d.join("youtube_long_videos.json"));
+    let cache_file = cache_dir.map(|d| d.join("k4zoku_videos.json"));
     if let Some(cf) = &cache_file {
         if is_cache_fresh(cf) {
             if let Ok(txt) = fs::read_to_string(cf) {
@@ -347,10 +359,12 @@ pub fn fetch_youtube_videos(cache_dir: Option<&Path>, limit: usize) -> Vec<Value
     }
 
     let mut all_videos = Vec::new();
-    for cid in DEFAULT_YT_CHANNELS {
-        let url = format!("https://www.youtube.com/feeds/videos.xml?channel_id={cid}");
-        if let Ok(xml) = get_text(&url, 10) {
-            all_videos.extend(parse_youtube_atom_feed(&xml, limit));
+    for url in YT_FEEDS {
+        if let Ok(xml) = get_text(url, 10) {
+            all_videos = parse_youtube_atom_feed(&xml, limit);
+        }
+        if !all_videos.is_empty() {
+            break;
         }
     }
     all_videos.sort_by(|a, b| {
@@ -379,140 +393,61 @@ pub fn fetch_youtube_videos(cache_dir: Option<&Path>, limit: usize) -> Vec<Value
     all_videos
 }
 
-pub fn parse_rss_feed(xml_text: &str, source_label: &str, limit: usize) -> Vec<Value> {
-    static IMG_RE: OnceLock<Regex> = OnceLock::new();
-    let img_re = IMG_RE.get_or_init(|| Regex::new(r#"(?i)<img[^>]+src=["']([^"']+)["']"#).unwrap());
-
-    let Ok(doc) = Document::parse(xml_text) else {
-        return vec![];
-    };
-    let Some(channel) = doc
-        .root_element()
-        .children()
-        .find(|n| n.is_element() && n.tag_name().name() == "channel")
-    else {
-        return vec![];
-    };
-
-    let mut items = Vec::new();
-    for item in channel
-        .children()
-        .filter(|n| n.is_element() && n.tag_name().name() == "item")
+/// Release notes as the home page shows them, without the download instructions.
+pub fn parse_launcher_releases(data: &Value, limit: usize) -> Vec<Value> {
+    let text = |r: &Value, key: &str| r.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    data.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r.get("draft") != Some(&json!(true)) && r.get("prerelease") != Some(&json!(true)))
+        .filter(|r| !text(r, "tag_name").is_empty())
         .take(limit)
-    {
-        let title = item
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "title")
-            .and_then(|n| n.text())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if title.is_empty() {
-            continue;
-        }
-        let link = item
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "link")
-            .and_then(|n| n.text())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let pub_date: String = item
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "pubDate")
-            .and_then(|n| n.text())
-            .unwrap_or("")
-            .chars()
-            .take(16)
-            .collect::<String>()
-            .trim()
-            .to_string();
-        let desc_raw = item
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "description")
-            .and_then(|n| n.text())
-            .or_else(|| {
-                item.children()
-                    .find(|n| n.is_element() && n.tag_name().name() == "encoded")
-                    .and_then(|n| n.text())
+        .map(|r| {
+            let body = text(r, "body").replace("\r\n", "\n");
+            let notes = body.split("## Installation").next().unwrap_or("").trim();
+            json!({
+                "version": text(r, "tag_name").trim_start_matches(['v', 'V']),
+                "title": text(r, "name"),
+                "published": text(r, "published_at"),
+                "body": notes,
+                "url": text(r, "html_url"),
             })
-            .unwrap_or("")
-            .to_string();
-
-        let mut image = item
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "content")
-            .and_then(|n| n.attribute("url"))
-            .unwrap_or("")
-            .to_string();
-        if image.is_empty() {
-            if let Some(enc) = item
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "enclosure")
-            {
-                if enc.attribute("type").unwrap_or("").contains("image") {
-                    image = enc.attribute("url").unwrap_or("").to_string();
-                }
-            }
-        }
-        if image.is_empty() {
-            if let Some(c) = img_re.captures(&desc_raw) {
-                image = c[1].to_string();
-            }
-        }
-
-        let summary: String = strip_html(&desc_raw).chars().take(180).collect();
-        items.push(json!({
-            "title": title,
-            "source": source_label,
-            "published": pub_date,
-            "image": image,
-            "summary": summary,
-            "body": desc_raw,
-            "url": link,
-        }));
-    }
-    items
+        })
+        .collect()
 }
 
-pub fn fetch_curseforge_blog_news(cache_dir: Option<&Path>, limit: usize) -> Vec<Value> {
-    let cache_file = cache_dir.map(|d| d.join("curseforge_news.json"));
-    if let Some(cf) = &cache_file {
-        if is_cache_fresh(cf) {
-            if let Ok(txt) = fs::read_to_string(cf) {
-                if let Ok(arr) = serde_json::from_str::<Vec<Value>>(&txt) {
-                    return arr.into_iter().take(limit).collect();
-                }
-            }
+/// What changed in the last versions of the launcher, from its GitHub releases.
+pub fn fetch_launcher_news(repo_slug: &str, cache_dir: Option<&Path>, limit: usize) -> Vec<Value> {
+    let cache_file = cache_dir.map(|d| d.join("launcher_news.json"));
+    let cached = || -> Option<Vec<Value>> {
+        serde_json::from_str(&fs::read_to_string(cache_file.as_ref()?).ok()?).ok()
+    };
+    // Right after an update, the cache does not know the version in use yet.
+    let knows_this_version = |list: &[Value]| {
+        list.first()
+            .and_then(|n| n["version"].as_str())
+            .is_some_and(|v| parse_semver(v) >= parse_semver(APP_VERSION))
+    };
+    if cache_file.as_deref().is_some_and(is_cache_fresh) {
+        if let Some(list) = cached().filter(|l| knows_this_version(l)) {
+            return list;
         }
     }
-
-    for (url, label) in [
-        (CURSEFORGE_BLOG_RSS, "CurseForge"),
-        (MC_COMMUNITY_RSS, "Minecraft.net"),
-    ] {
-        if let Ok(xml) = get_text(url, 10) {
-            let parsed = parse_rss_feed(&xml, label, limit);
-            if !parsed.is_empty() {
-                if let Some(cf) = &cache_file {
+    let slug = repo_slug.trim().trim_matches('/');
+    if is_valid_repo_slug(slug) {
+        let url = format!("https://api.github.com/repos/{slug}/releases?per_page=10");
+        if let Ok(data) = get_json(&url, 10) {
+            let list = parse_launcher_releases(&data, limit);
+            if !list.is_empty() {
+                if let (Some(cf), Ok(s)) = (&cache_file, serde_json::to_string(&list)) {
                     if let Some(p) = cf.parent() {
                         let _ = fs::create_dir_all(p);
                     }
-                    if let Ok(s) = serde_json::to_string(&parsed) {
-                        let _ = fs::write(cf, s);
-                    }
+                    let _ = fs::write(cf, s);
                 }
-                return parsed;
+                return list;
             }
         }
     }
-
-    if let Some(cf) = &cache_file {
-        if let Ok(txt) = fs::read_to_string(cf) {
-            if let Ok(arr) = serde_json::from_str::<Vec<Value>>(&txt) {
-                return arr.into_iter().take(limit).collect();
-            }
-        }
-    }
-    vec![]
+    cached().unwrap_or_default()
 }

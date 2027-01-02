@@ -5319,3 +5319,11 @@ body.native-frame .titlebar-controls .win-btn {
 .sv-gauge { height: 3px; margin-top: -4px; border-radius: 2px; background: rgba(255,255,255,.08); overflow: hidden; }
 .sv-gauge i { display: block; height: 100%; background: var(--accent); }
 .sv-actions .primary-btn { flex: 1; }
+
+/* ==================== K4ZOKU NEWS ==================== */
+.kz-news-thumb { background: radial-gradient(circle at 50% 120%, var(--accent-soft), transparent 70%), var(--bg-chrome); }
+.kz-news-version { font-size: 44px; font-weight: 800; letter-spacing: -.03em; color: var(--accent); font-variant-numeric: tabular-nums; }
+.kz-discord-thumb { background: #5865f2; color: #fff; }
+.kz-discord-thumb svg { width: 64px; height: 64px; color: #fff; }
+.kz-youtube-thumb { background: #dc2626; color: #fff; }
+.kz-youtube-thumb svg { width: 56px; height: 56px; }

@@ -8,10 +8,12 @@ const state = {
   mcVersions: [],
   servers: [],
   news: [],
-  cfNews: [],
+  kzNews: [],
+  kzVersion: "",
+  newsReady: new Set(),
   modNews: [],
   ytVideos: [],
-  newsTab: "java",
+  newsTab: "k4zoku",
   carouselIdx: 0,
   screenshots: [],
   filteredScreenshots: [],
@@ -106,8 +108,8 @@ const I18N = {
     servers_sub: "Statut en direct & connexion directe en 1 clic.",
     btn_ping: "↻ Ping",
     btn_add_server: "+ Serveur",
-    news_title: "Actualités Minecraft Java",
-    news_sub: "Dernières mises à jour officielles publiées par Mojang.",
+    news_title: "À la une",
+    news_sub: "Les nouveautés de KZ-Luncher, de Minecraft et des mods.",
     instances_title: "Mes Instances",
     instances_sub: "Profils isolés avec logos personnalisables, Vanilla, Fabric, Quilt ou Modpacks.",
     btn_import_mrpack: "Importer .mrpack",
@@ -168,8 +170,8 @@ const I18N = {
     servers_sub: "Live status & 1-click direct server join.",
     btn_ping: "↻ Ping",
     btn_add_server: "+ Server",
-    news_title: "Minecraft Java News",
-    news_sub: "Latest official patch notes published by Mojang.",
+    news_title: "Featured",
+    news_sub: "What's new in KZ-Luncher, Minecraft and mods.",
     instances_title: "My Instances",
     instances_sub: "Isolated profiles with custom logos, Vanilla, Fabric, Quilt, or Modpacks.",
     btn_import_mrpack: "Import .mrpack",
@@ -1661,44 +1663,111 @@ function formatCompactNumber(n) {
   return String(num);
 }
 
+/** Title and summary of a version: its first change, whose bold part is the headline. */
+function releaseHeadline(item) {
+  const first = item.body.split("\n").find((l) => l.startsWith("- "))?.slice(2) || "";
+  const bold = first.match(/\*\*(.+?)\*\*/);
+  const rest = (bold ? first.replace(bold[0], "") : first).replace(/[*`]/g, "").replace(/^[\s,;:.]+/, "");
+  return {
+    title: bold ? bold[1].replace(/\s*:\s*$/, "") : item.title || `KZ-Luncher v${item.version}`,
+    summary: rest.charAt(0).toUpperCase() + rest.slice(1),
+  };
+}
+
+function launcherNewsCard(item, idx) {
+  const { title, summary } = releaseHeadline(item);
+  const date = new Date(item.published);
+  const day = isNaN(date) ? "" : ` · ${date.toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}`;
+  return `
+    <article class="news-card" onclick="openLauncherNews(${idx})">
+      <div class="news-thumb-wrap kz-news-thumb">
+        <span class="kz-news-version">${escapeHtml(item.version)}</span>
+        ${item.version === state.kzVersion ? `<span class="news-thumb-badge">Ta version</span>` : ""}
+      </div>
+      <div class="news-card-body">
+        <div class="news-card-kicker">KZ-Luncher${escapeHtml(day)}</div>
+        <div class="news-card-title" title="${escapeHtml(title)}">${escapeHtml(title)}</div>
+        <div class="news-card-sub">${escapeHtml(summary)}</div>
+        <div class="news-card-foot">
+          <span class="muted">Notes de version</span>
+          <span class="stat-link" style="font-size:11.5px;font-weight:600;">Lire &#x2192;</span>
+        </div>
+      </div>
+    </article>`;
+}
+
+function discordNewsCard() {
+  return `
+    <article class="news-card" onclick="api().open_discord_invite()">
+      <div class="news-thumb-wrap kz-discord-thumb">
+        ${document.querySelector("#btn-join-discord svg")?.outerHTML || ""}
+      </div>
+      <div class="news-card-body">
+        <div class="news-card-kicker">Communauté</div>
+        <div class="news-card-title">Le Discord K4ZOKU</div>
+        <div class="news-card-sub">Retrouve les autres joueurs, demande de l'aide ou propose une idée pour le launcher.</div>
+        <div class="news-card-foot">
+          <span class="muted">Ouvre ton navigateur</span>
+          <span class="stat-link" style="font-size:11.5px;font-weight:600;">Rejoindre &#x2197;</span>
+        </div>
+      </div>
+    </article>`;
+}
+
+function channelNewsCard() {
+  return `
+    <article class="news-card" onclick="api().open_external_url('https://www.youtube.com/@K4ZOKU.OFFICIEL')">
+      <div class="news-thumb-wrap kz-youtube-thumb">
+        <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20"/></svg>
+      </div>
+      <div class="news-card-body">
+        <div class="news-card-kicker">YouTube</div>
+        <div class="news-card-title">La chaîne K4ZOKU</div>
+        <div class="news-card-sub">Retrouve toutes les vidéos et les Shorts sur la chaîne.</div>
+        <div class="news-card-foot">
+          <span class="muted">Ouvre ton navigateur</span>
+          <span class="stat-link" style="font-size:11.5px;font-weight:600;">Voir &#x2197;</span>
+        </div>
+      </div>
+    </article>`;
+}
+
+/** The few Markdown marks used in the release notes. */
+function notesToHtml(markdown) {
+  const inline = (t) => escapeHtml(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  let html = "";
+  let inList = false;
+  for (const raw of markdown.split("\n")) {
+    const line = raw.trim();
+    const item = line.startsWith("- ");
+    if (item !== inList) html += item ? "<ul>" : "</ul>";
+    inList = item;
+    if (item) html += `<li>${inline(line.slice(2))}</li>`;
+    else if (/^#+ /.test(line)) html += `<h3>${inline(line.replace(/^#+ /, ""))}</h3>`;
+    else if (line) html += `<p>${inline(line)}</p>`;
+  }
+  return html + (inList ? "</ul>" : "");
+}
+
 function renderNews() {
   const container = document.getElementById("news-grid");
-  const isCf = state.newsTab === "curseforge";
   const isMods = state.newsTab === "mods";
   const isVideos = state.newsTab === "videos";
 
-  if (isCf) {
-    const list = state.cfNews.slice(0, 3);
-    if (!list.length) {
-      container.innerHTML = `<div class="muted">Actualités CurseForge indisponibles hors connexion.</div>`;
-      return;
-    }
-    container.innerHTML = list
-      .map(
-        (c, idx) => `
-        <article class="news-card" onclick="openCfNewsModal(${idx})">
-          <div class="news-thumb-wrap">
-            ${c.image ? `<img class="news-thumb-img" src="${escapeHtml(c.image)}" onerror="this.style.display='none'" alt="" />` : ""}
-            <span class="news-thumb-badge">${escapeHtml(c.source)}</span>
-          </div>
-          <div class="news-card-body">
-            <div class="news-card-kicker">${escapeHtml(c.published || "Article")}</div>
-            <div class="news-card-title" title="${escapeHtml(c.title)}">${escapeHtml(c.title)}</div>
-            <div class="news-card-sub">${escapeHtml(c.summary)}</div>
-          </div>
-        </article>`
-      )
-      .join("");
+  if (!state.newsReady.has(state.newsTab)) {
+    container.innerHTML = `<div class="muted" style="padding:24px;">Chargement des actualités...</div>`;
+    return;
+  }
+
+  if (state.newsTab === "k4zoku") {
+    container.innerHTML =
+      state.kzNews.map(launcherNewsCard).join("") + discordNewsCard() + (state.kzNews.length < 2 ? channelNewsCard() : "");
     return;
   }
 
   if (isVideos) {
     const list = state.ytVideos.slice(0, 3);
-    if (!list.length) {
-      container.innerHTML = `<div class="muted">Vidéos indisponibles hors connexion.</div>`;
-      return;
-    }
-    container.innerHTML = list
+    const videos = list
       .map(
         (v, idx) => `
         <article class="news-card" onclick="openVideoModal(${idx})">
@@ -1717,6 +1786,7 @@ function renderNews() {
         </article>`
       )
       .join("");
+    container.innerHTML = videos + (list.length < 3 ? channelNewsCard() : "");
     return;
   }
 
@@ -1785,18 +1855,16 @@ function renderNews() {
     .join("");
 }
 
-window.openCfNewsModal = (idx) => {
-  const c = state.cfNews[idx];
-  if (!c) return;
-  document.getElementById("modal-news-title").textContent = `${c.title} (${c.source})`;
+window.openLauncherNews = (idx) => {
+  const item = state.kzNews[idx];
+  if (!item) return;
+  document.getElementById("modal-news-title").textContent = `KZ-Luncher v${item.version}`;
   const bodyEl = document.getElementById("modal-news-body");
-  renderArticle(bodyEl, c.body || `<p>${escapeHtml(c.summary)}</p>`);
-  if (c.url) {
-    bodyEl.insertAdjacentHTML(
-      "beforeend",
-      `<div style="margin-top:12px;"><button class="primary-btn" onclick="api().open_external_url('${jsArg(c.url)}')">Lire sur ${escapeHtml(c.source)} &#x2197;</button></div>`
-    );
-  }
+  renderArticle(bodyEl, notesToHtml(item.body) || "<p>Aucune note pour cette version.</p>");
+  bodyEl.insertAdjacentHTML(
+    "beforeend",
+    `<div style="margin-top:12px;"><button class="ghost-btn" onclick="api().open_external_url('${jsArg(item.url)}')">Voir sur GitHub &#x2197;</button></div>`
+  );
   document.getElementById("modal-news").classList.remove("hidden");
 };
 
@@ -3538,21 +3606,25 @@ async function refreshServers() {
 }
 
 async function loadNews() {
-  try {
-    const [javaNews, cfNews, modsNews, ytVideos] = await Promise.all([
-      api().get_news(),
-      api().get_curseforge_news(),
-      api().get_trending_mods_news(),
-      api().get_youtube_videos(),
-    ]);
-    state.news = javaNews || [];
-    state.cfNews = cfNews || [];
-    state.modNews = modsNews || [];
-    state.ytVideos = ytVideos || [];
-    renderNews();
-  } catch {
-    document.getElementById("news-grid").innerHTML = `<div class="muted">Actualités hors-ligne.</div>`;
-  }
+  // Each tab shows up as soon as its own source answers.
+  const load = async (tab, request, store) => {
+    try {
+      store(await request());
+    } catch {
+      // The tab says that its news are unavailable.
+    }
+    state.newsReady.add(tab);
+    if (state.newsTab === tab) renderNews();
+  };
+  await Promise.all([
+    load("k4zoku", () => api().get_launcher_news(), (r) => {
+      state.kzNews = r.items || [];
+      state.kzVersion = r.current;
+    }),
+    load("java", () => api().get_news(), (list) => (state.news = list || [])),
+    load("mods", () => api().get_trending_mods_news(), (list) => (state.modNews = list || [])),
+    load("videos", () => api().get_youtube_videos(), (list) => (state.ytVideos = list || [])),
+  ]);
 }
 
 async function loadMcVersionsForModal(includeSnapshots = false) {
@@ -3631,7 +3703,7 @@ function setupEvents() {
   document.getElementById("btn-home-mode-2d").onclick = () => setHomeSkinMode("2d");
   document.getElementById("btn-home-open-skins").onclick = () => switchTab("skins");
 
-  // Home News Source Switcher (Java vs Mods Populaires)
+  // Home News Source Switcher (K4ZOKU, Java, mods, videos)
   document.querySelectorAll("#news-source-tabs .pill-btn").forEach((btn) => {
     btn.onclick = () => {
       document.querySelectorAll("#news-source-tabs .pill-btn").forEach((b) => b.classList.remove("active"));

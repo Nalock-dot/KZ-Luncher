@@ -22,7 +22,7 @@ use crate::modrinth::{
 use crate::mojang::MojangClient;
 use crate::nbt::is_world_locked;
 use crate::news::{
-    fetch_curseforge_blog_news, fetch_minecraft_news, fetch_patch_note_body,
+    fetch_launcher_news, fetch_minecraft_news, fetch_patch_note_body,
     fetch_trending_mods_news, fetch_youtube_videos,
 };
 use crate::optimizer::{apply_performance_profile, performance_profiles_summary};
@@ -473,9 +473,15 @@ impl LauncherApi {
                 let cache = self.config.lock().unwrap().cache_dir();
                 Ok(Value::Array(fetch_youtube_videos(Some(&cache), 6)))
             }
-            "get_curseforge_news" => {
-                let cache = self.config.lock().unwrap().cache_dir();
-                Ok(Value::Array(fetch_curseforge_blog_news(Some(&cache), 6)))
+            "get_launcher_news" => {
+                let (repo, cache) = {
+                    let cfg = self.config.lock().unwrap();
+                    (cfg.settings.github_repo.clone(), cfg.cache_dir())
+                };
+                Ok(json!({
+                    "current": APP_VERSION,
+                    "items": fetch_launcher_news(&repo, Some(&cache), 2),
+                }))
             }
             "ping_servers" => {
                 let servers = self.config.lock().unwrap().settings.saved_servers.clone();

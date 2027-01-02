@@ -497,7 +497,7 @@ fn servers_keep_their_favorites_and_stay_unique() {
     // An old config: no "favorite", and a server that used to be dropped at every start.
     fs::write(
         tmp.join("config.json"),
-        json!({"settings": {"saved_servers": [
+        json!({"settings": {"github_repo": "", "saved_servers": [
             {"name": "A", "address": a}, {"name": "B", "address": b}, {"name": "Deux", "address": "2b2t.org"}
         ]}})
         .to_string(),
@@ -509,6 +509,8 @@ fn servers_keep_their_favorites_and_stay_unique() {
         list.map(|s| (s.name.clone(), s.address.clone(), s.favorite)).collect()
     };
     assert_eq!(saved().len(), 3);
+    let repo = kz_luncher::config::ConfigManager::new(Some(tmp.clone())).settings.github_repo;
+    assert_eq!(repo, "Nalock-dot/KZ-Luncher", "an empty repository would silence the updates");
 
     let api = LauncherApi::new(Some(tmp.clone()), String::new(), Arc::new(|_ev: UiEvent| {}));
     api.dispatch("remove_server", &[json!("2b2t.org")]).unwrap();

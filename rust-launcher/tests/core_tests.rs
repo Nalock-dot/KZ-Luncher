@@ -17,7 +17,7 @@ use kz_luncher::mojang::{maven_artifact_key, maven_name_to_path};
 use kz_luncher::nbt::{
     is_world_locked, read_world_cheats, save_nbt_file, write_world_cheats, NbtTag,
 };
-use kz_luncher::news::{parse_rss_feed, parse_youtube_atom_feed};
+use kz_luncher::news::{parse_launcher_releases, parse_youtube_atom_feed};
 use kz_luncher::optimizer::{
     apply_performance_profile, compute_optimal_jvm_args, ensure_stream_compatible_config,
     merge_minecraft_options,
@@ -628,6 +628,7 @@ fn test_launch_command_profiles_crash_news_ping_and_updater() {
       <entry>
         <yt:videoId>vid42</yt:videoId>
         <title>Minecraft Live 2026</title>
+        <author><name>K4ZOKU</name></author>
         <link rel="alternate" href="https://www.youtube.com/watch?v=vid42"/>
         <published>2026-11-22T15:00:00+00:00</published>
         <media:group><media:description>Full showcase</media:description></media:group>
@@ -636,11 +637,21 @@ fn test_launch_command_profiles_crash_news_ping_and_updater() {
     let vids = parse_youtube_atom_feed(yt_xml, 6);
     assert_eq!(vids.len(), 1);
     assert_eq!(vids[0]["video_id"], "vid42");
+    assert_eq!(vids[0]["channel"], "K4ZOKU");
 
-    let rss_xml = r#"<?xml version="1.0"?><rss><channel><item><title>Update 1.21.4</title><link>https://example.com</link><description><![CDATA[<p>Hello</p><img src="https://img.test/a.png"/>]]></description></item></channel></rss>"#;
-    let articles = parse_rss_feed(rss_xml, "CurseForge", 6);
-    assert_eq!(articles.len(), 1);
-    assert_eq!(articles[0]["image"], "https://img.test/a.png");
+    let releases = json!([
+        {"tag_name": "v9.9.9", "draft": true, "body": "secret"},
+        {"tag_name": "v2.4.0", "name": "KZ-Luncher v2.4.0", "draft": false, "prerelease": false,
+         "published_at": "2027-01-02T03:25:34Z", "html_url": "https://github.com/a/b",
+         "body": "## Nouveautés\r\n- **Un onglet**\r\n\r\n## Installation\r\nTélécharge le zip"},
+        {"tag_name": "v2.3.9", "body": null}
+    ]);
+    let notes = parse_launcher_releases(&releases, 6);
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0]["version"], "2.4.0");
+    assert_eq!(notes[0]["body"], "## Nouveautés\n- **Un onglet**");
+    assert_eq!(notes[1]["body"], "");
+    assert!(parse_launcher_releases(&json!({"message": "rate limit"}), 6).is_empty());
 
     assert!(parse_semver("v2.1.0") > parse_semver("2.0.0"));
     assert_eq!(DISCORD_INVITE_URL, "https://discord.com/invite/K4ZOKU");
@@ -687,7 +698,7 @@ fn test_rust_api_covers_100_percent_of_frontend_calls() {
     let sink = Arc::new(|_ev: UiEvent| {});
     let api = LauncherApi::new(Some(tmp.clone()), String::new(), sink);
     let init = api.dispatch("get_initial_state", &[]).unwrap();
-    assert_eq!(init["app_version"], "2.3.9");
+    assert_eq!(init["app_version"], "2.3.10");
     assert_eq!(init["settings"]["theme"], "aurora");
 
     let mona = api.dispatch("redeem_secret_code", &[json!("mona")]).unwrap();
