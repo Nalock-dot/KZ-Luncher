@@ -87,6 +87,40 @@ impl Default for GameInstance {
     }
 }
 
+/// Zip a whole world. Any file that cannot be read fails the backup: a partial one is worse than none.
+fn zip_world(world_dir: &Path, folder: &str, zip_path: &Path) -> Result<(), String> {
+    let mut zf = ZipWriter::new(File::create(zip_path).map_err(|e| e.to_string())?);
+    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for entry in WalkDir::new(world_dir) {
+        let entry = entry.map_err(|e| e.to_string())?;
+        // Minecraft recreates this lock file itself.
+        if !entry.file_type().is_file() || entry.file_name() == "session.lock" {
+            continue;
+        }
+        let rel = entry.path().strip_prefix(world_dir).map_err(|e| e.to_string())?;
+        let arc = format!("{folder}/{}", rel.to_string_lossy().replace('\\', "/"));
+        zf.start_file(arc, opts).map_err(|e| e.to_string())?;
+        let bytes = fs::read(entry.path()).map_err(|e| format!("{} : {e}", rel.display()))?;
+        zf.write_all(&bytes).map_err(|e| e.to_string())?;
+    }
+    zf.finish().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The world a backup belongs to: the top folder of its first file.
+fn backup_world_folder(zip_path: &Path) -> Option<String> {
+    let mut zf = ZipArchive::new(File::open(zip_path).ok()?).ok()?;
+    for i in 0..zf.len() {
+        let entry = zf.by_index(i).ok()?;
+        if let Some(rel) = safe_relative_path(entry.name()) {
+            if rel.components().count() >= 2 {
+                return rel.iter().next()?.to_str().map(str::to_string);
+            }
+        }
+    }
+    None
+}
+
 pub fn slugify(name: &str) -> String {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"[^a-zA-Z0-9_-]+").unwrap());
@@ -1033,6 +1067,7 @@ impl InstanceManager {
                     "folder": entry.file_name().unwrap_or_default().to_string_lossy(),
                     "size_mb": size_mb,
                     "last_modified": dt.format("%d/%m/%Y %H:%M").to_string(),
+                    "modified": mtime_secs,
                     "path": entry.to_string_lossy(),
                 })
             })
@@ -1058,27 +1093,13 @@ impl InstanceManager {
             counter += 1;
         }
         let zip_path = backups_dir.join(&zip_name);
-
-        let file = File::create(&zip_path).map_err(|e| e.to_string())?;
-        let mut zf = ZipWriter::new(file);
-        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        for entry in WalkDir::new(&world_dir).into_iter().flatten() {
-            if entry.file_type().is_file() {
-                if let Ok(rel) = entry.path().strip_prefix(&world_dir) {
-                    let arc = format!(
-                        "{}/{}",
-                        world_folder,
-                        rel.to_string_lossy().replace('\\', "/")
-                    );
-                    if zf.start_file(arc, opts).is_ok() {
-                        if let Ok(bytes) = fs::read(entry.path()) {
-                            let _ = zf.write_all(&bytes);
-                        }
-                    }
-                }
-            }
+        if is_world_locked(&world_dir) {
+            return Err(format!("Le monde « {world_folder} » est ouvert dans Minecraft. Quitte-le avant de le sauvegarder."));
         }
-        zf.finish().map_err(|e| e.to_string())?;
+        if let Err(e) = zip_world(&world_dir, world_folder, &zip_path) {
+            let _ = fs::remove_file(&zip_path);
+            return Err(format!("Sauvegarde annulée, le monde n'a pas pu être lu en entier : {e}"));
+        }
         let size_mb = fs::metadata(&zip_path)
             .map(|m| ((m.len() as f64 / (1024.0 * 1024.0)) * 100.0).round() / 100.0)
             .unwrap_or(0.0);
@@ -1087,6 +1108,51 @@ impl InstanceManager {
             "path": zip_path.to_string_lossy(),
             "size_mb": size_mb,
         }))
+    }
+
+    /// Every world of every instance with its backups, and the backups whose world is gone.
+    pub fn list_all_worlds(&self) -> Value {
+        let mut worlds: Vec<Value> = Vec::new();
+        let mut removed: Vec<Value> = Vec::new();
+        for inst in self.all_instances_raw() {
+            let saves_dir = self.instance_game_dir(&inst.id).join("saves");
+            let backups_dir = self.instance_game_dir(&inst.id).join("backups");
+            let mut by_world: HashMap<String, Vec<Value>> = HashMap::new();
+            for backup in self.list_world_backups(&inst.id) {
+                let name = backup["filename"].as_str().unwrap_or_default();
+                if let Some(folder) = backup_world_folder(&backups_dir.join(name)) {
+                    by_world.entry(folder).or_default().push(backup);
+                }
+            }
+            for mut world in self.list_worlds(&inst.id) {
+                let folder = world["folder"].as_str().unwrap_or_default().to_string();
+                let dir = saves_dir.join(&folder);
+                let state = read_world_cheats(&dir).ok();
+                let icon = fs::metadata(dir.join("icon.png"))
+                    .ok()
+                    .filter(|m| m.len() <= 256 * 1024)
+                    .and_then(|_| fs::read(dir.join("icon.png")).ok())
+                    .map(|b| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)));
+                world["instance_id"] = json!(inst.id);
+                world["instance_name"] = json!(inst.name);
+                world["mc_version"] = json!(inst.mc_version);
+                world["name"] = json!(state.as_ref().map(|s| s.world_name.clone()).unwrap_or_else(|| folder.clone()));
+                world["game_type"] = json!(state.as_ref().map(|s| s.game_type));
+                world["locked"] = json!(is_world_locked(&dir));
+                world["icon"] = json!(icon);
+                world["backups"] = Value::Array(by_world.remove(&folder).unwrap_or_default());
+                worlds.push(world);
+            }
+            for (folder, backups) in by_world {
+                removed.push(json!({
+                    "instance_id": inst.id, "instance_name": inst.name, "mc_version": inst.mc_version,
+                    "folder": folder, "backups": backups,
+                }));
+            }
+        }
+        worlds.sort_by_key(|w| std::cmp::Reverse(w["modified"].as_u64().unwrap_or(0)));
+        removed.sort_by(|a, b| a["folder"].as_str().cmp(&b["folder"].as_str()));
+        json!({ "worlds": worlds, "removed": removed })
     }
 
     pub fn delete_world(&self, instance_id: &str, world_folder: &str) -> bool {
@@ -1587,28 +1653,11 @@ impl InstanceManager {
             let zip_name = format!("auto_{safe_world}_{ts}.zip");
             let zip_path = backups_dir.join(&zip_name);
 
-            let Ok(file) = File::create(&zip_path) else {
-                continue;
-            };
-            let mut zf = ZipWriter::new(file);
-            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            for w_entry in WalkDir::new(&world_path).into_iter().flatten() {
-                if !w_entry.file_type().is_file() {
-                    continue;
-                }
-                if w_entry.file_name().to_string_lossy() == "session.lock" {
-                    continue;
-                }
-                if let Ok(rel) = w_entry.path().strip_prefix(&saves_dir) {
-                    let arc = rel.to_string_lossy().replace('\\', "/");
-                    if zf.start_file(arc, opts).is_ok() {
-                        if let Ok(raw) = fs::read(w_entry.path()) {
-                            let _ = zf.write_all(&raw);
-                        }
-                    }
-                }
-            }
-            if zf.finish().is_ok() {
+            // A partial backup is dropped, and the older ones are then kept.
+            if let Err(e) = zip_world(&world_path, &world_name, &zip_path) {
+                let _ = fs::remove_file(&zip_path);
+                notes.push(format!("Backup auto impossible pour « {world_name} » : {e}"));
+            } else {
                 notes.push(format!("Backup auto créé : {zip_name}"));
                 // Rotate old auto-backups for this world
                 let prefix = format!("auto_{safe_world}_");

@@ -79,6 +79,12 @@
           <span data-i18n="nav_instances">Instances</span>
           <span class="nav-count" id="nav-instances-count">1</span>
         </button>
+        <button class="nav-item" data-tab="worlds">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+          </svg>
+          <span data-i18n="nav_worlds">Mondes</span>
+        </button>
         <button class="nav-item" data-tab="mods">
           <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>
@@ -815,6 +821,18 @@
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- TAB: WORLDS -->
+      <section class="tab-panel" id="tab-worlds">
+        <div class="section-header">
+          <div>
+            <h2>Mondes</h2>
+            <p class="muted">Tes mondes solo de toutes les instances. Sauvegarde-les avant qu'il leur arrive quelque chose.</p>
+          </div>
+          <button class="ghost-btn" id="btn-backup-all">Tout sauvegarder</button>
+        </div>
+        <div id="worlds-list"></div>
       </section>
 
       <!-- TAB: MODRINTH DISCOVER -->

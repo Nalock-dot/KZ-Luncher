@@ -755,6 +755,7 @@ impl LauncherApi {
                 let instance_id = arg_str(args, 0, "");
                 Ok(Value::Array(self.instances.list_worlds(&instance_id)))
             }
+            "list_all_worlds" => Ok(self.instances.list_all_worlds()),
             "backup_world" => {
                 let instance_id = arg_str(args, 0, "");
                 let world_folder = arg_str(args, 1, "");

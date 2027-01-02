@@ -83,6 +83,7 @@ const I18N = {
     nav_home: "Accueil",
     nav_instances: "Instances",
     nav_mods: "Modrinth",
+    nav_worlds: "Mondes",
     nav_skins: "Skins 3D",
     nav_screenshots: "Captures",
     nav_console: "Console",
@@ -143,6 +144,7 @@ const I18N = {
     nav_home: "Home",
     nav_instances: "Instances",
     nav_mods: "Modrinth",
+    nav_worlds: "Worlds",
     nav_skins: "3D Skins",
     nav_screenshots: "Screenshots",
     nav_console: "Console",
@@ -423,6 +425,8 @@ function switchTab(tabId) {
     runModrinthSearch();
   } else if (tabId === "skins") {
     renderSkins();
+  } else if (tabId === "worlds") {
+    loadWorlds();
   } else if (tabId === "screenshots") {
     loadScreenshots();
   } else if (tabId === "storage") {
@@ -2347,6 +2351,105 @@ window.deleteMod = async (instanceId, filename) => {
   renderAll();
 };
 
+/* ==================== WORLDS PAGE ==================== */
+const GAME_MODES = ["Survie", "Créatif", "Aventure", "Spectateur"];
+let allWorlds = { worlds: [], removed: [] };
+const openBackups = new Set();
+
+async function loadWorlds() {
+  const list = document.getElementById("worlds-list");
+  if (!list.children.length) list.innerHTML = `<div class="cf-empty-row">Lecture des mondes…</div>`;
+  try {
+    allWorlds = await api().list_all_worlds();
+  } catch (err) {
+    list.innerHTML = `<div class="cf-empty-row">Impossible de lire les mondes : ${escapeHtml(err.message || String(err))}</div>`;
+    return;
+  }
+  renderWorlds();
+}
+
+function renderWorlds() {
+  const { worlds, removed } = allWorlds;
+  const card = (w, gone) => {
+    const key = `${w.instance_id}/${w.folder}`;
+    const args = `'${jsArg(w.instance_id)}', '${jsArg(w.folder)}'`;
+    const count = w.backups.length;
+    const status = gone
+      ? "Monde supprimé"
+      : count
+        ? `Dernière sauvegarde : ${escapeHtml(w.backups[0].date)}`
+        : "Jamais sauvegardé";
+    const details = [w.instance_name, w.mc_version, gone ? "" : GAME_MODES[w.game_type], gone ? "" : `${w.size_mb} Mo`, gone ? "" : `joué le ${w.last_modified}`];
+    const rows = openBackups.has(key)
+      ? w.backups
+          .map(
+            (b) => `<div class="wd-backup"><span>${escapeHtml(b.date)} · ${b.size_mb} Mo${b.filename.startsWith("auto_") ? " · automatique" : ""}</span>
+              <button class="ghost-btn" onclick="restoreFromWorlds('${jsArg(w.instance_id)}', '${jsArg(b.filename)}')">Restaurer</button></div>`
+          )
+          .join("")
+      : "";
+    return `<div class="wd-card">
+      <div class="wd-row">
+        ${w.icon ? `<img class="wd-icon" src="${escapeHtml(w.icon)}" alt="" />` : `<div class="wd-icon"></div>`}
+        <div class="wd-text">
+          <div class="wd-name">${escapeHtml(w.name || w.folder)}${w.locked ? ` <span class="wd-open">ouvert dans Minecraft</span>` : ""}</div>
+          <div class="muted">${escapeHtml(details.filter(Boolean).join(" · "))}</div>
+          <div class="wd-status${!gone && !count ? " wd-warn" : ""}">${status}</div>
+        </div>
+        <div class="btn-row">
+          ${gone ? "" : `<button class="primary-btn" onclick="quickPlayWorld(${args})">Jouer</button>
+          <button class="ghost-btn" onclick="backupFromWorlds(${args})"${w.locked ? " disabled" : ""}>Sauvegarder</button>`}
+          <button class="ghost-btn" onclick="toggleWorldBackups(${args})"${count ? "" : " disabled"}>Sauvegardes (${count})</button>
+          ${gone ? "" : `<button class="ghost-btn" onclick="openWorldFolder('${jsArg(w.path)}')">Dossier</button>`}
+        </div>
+      </div>
+      ${rows ? `<div class="wd-backups">${rows}</div>` : ""}
+    </div>`;
+  };
+  document.getElementById("btn-backup-all").disabled = !worlds.length;
+  document.getElementById("worlds-list").innerHTML =
+    (worlds.length
+      ? worlds.map((w) => card(w, false)).join("")
+      : `<div class="cf-empty-row">Aucun monde pour l'instant. Crée un monde solo dans Minecraft, il apparaîtra ici.</div>`) +
+    (removed.length ? `<h3 class="wd-title">Mondes supprimés, encore récupérables</h3>` + removed.map((w) => card(w, true)).join("") : "");
+}
+
+window.toggleWorldBackups = (instanceId, folder) => {
+  const key = `${instanceId}/${folder}`;
+  if (!openBackups.delete(key)) openBackups.add(key);
+  renderWorlds();
+};
+
+window.backupFromWorlds = async (instanceId, folder) => {
+  showToast(`Sauvegarde de « ${folder} »…`, "info");
+  await window.backupWorld(instanceId, folder);
+  await loadWorlds();
+};
+
+window.restoreFromWorlds = async (instanceId, filename) => {
+  await window.restoreWorldBackup(instanceId, filename);
+  await loadWorlds();
+};
+
+async function backupAllWorlds() {
+  const button = document.getElementById("btn-backup-all");
+  button.disabled = true;
+  showToast("Sauvegarde de tous les mondes…", "info");
+  let done = 0;
+  const failed = [];
+  for (const w of allWorlds.worlds) {
+    try {
+      await api().backup_world(w.instance_id, w.folder);
+      done++;
+    } catch (err) {
+      failed.push(w.name || w.folder);
+    }
+  }
+  if (done) showToast(`${done} monde(s) sauvegardé(s)`, "success");
+  if (failed.length) showToast(`Pas sauvegardé(s) : ${failed.join(", ")}`, "error");
+  await loadWorlds();
+}
+
 async function refreshInstanceWorlds(instanceId) {
   const [worlds, backups] = await Promise.all([
     api().list_worlds(instanceId),
@@ -3816,6 +3919,7 @@ function setupEvents() {
   document.getElementById("btn-detail-open-sh").onclick = () => {
     if (state.managedInstanceId) api().open_folder(`instances/${state.managedInstanceId}/shaderpacks`);
   };
+  document.getElementById("btn-backup-all").onclick = backupAllWorlds;
   document.getElementById("btn-detail-open-saves").onclick = () => {
     if (state.managedInstanceId) api().open_folder(`instances/${state.managedInstanceId}/saves`);
   };

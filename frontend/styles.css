@@ -5276,3 +5276,16 @@ body.native-frame .titlebar-controls .win-btn {
 .kz-qa-dot.ms {
   background: #38bdf8;
 }
+
+/* Worlds page */
+.wd-card { border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.02); border-radius: 10px; margin-bottom: 10px; }
+.wd-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; flex-wrap: wrap; }
+.wd-icon { width: 56px; height: 56px; border-radius: 8px; background: rgba(255,255,255,.06); image-rendering: pixelated; flex: none; }
+.wd-text { flex: 1; min-width: 220px; font-size: 12px; }
+.wd-name { font-weight: 700; font-size: 14px; }
+.wd-open { font-size: 11px; font-weight: 600; opacity: .8; }
+.wd-status { opacity: .7; margin-top: 2px; }
+.wd-warn { color: #f59e0b; opacity: 1; }
+.wd-backups { border-top: 1px solid rgba(255,255,255,.08); padding: 6px 14px 10px; }
+.wd-backup { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; padding: 4px 0; }
+.wd-title { margin: 20px 0 10px; font-size: 13px; }

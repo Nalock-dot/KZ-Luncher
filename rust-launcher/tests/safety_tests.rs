@@ -109,6 +109,48 @@ fn restoring_a_world_keeps_a_copy_and_survives_a_damaged_backup() {
 }
 
 #[test]
+fn worlds_page_lists_backups_and_never_keeps_a_partial_one() {
+    let tmp = temp_dir("worlds");
+    let mgr = InstanceManager::new(tmp.join("instances"));
+    mgr.create_instance("Essai", "1.21.4", "vanilla", "cube", 0, "#fff", "", "").unwrap();
+    let id = mgr.all_instances_raw()[0].id.clone();
+    let gdir = mgr.instance_game_dir(&id);
+    let world = gdir.join("saves").join("Mon Monde");
+    fs::create_dir_all(world.join("region")).unwrap();
+    fs::write(world.join("level.dat"), "monde").unwrap();
+    fs::write(world.join("session.lock"), "x").unwrap();
+    fs::write(world.join("region").join("r.0.0.mca"), "blocs").unwrap();
+    mgr.backup_world(&id, "Mon Monde").unwrap();
+    mgr.auto_backup_instance_worlds(&id, 3);
+
+    let all = mgr.list_all_worlds();
+    assert_eq!(all["worlds"][0]["folder"], "Mon Monde");
+    assert_eq!(all["worlds"][0]["backups"].as_array().unwrap().len(), 2);
+
+    // A file another program keeps to itself: the backup fails and leaves nothing behind.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let count = || fs::read_dir(gdir.join("backups")).unwrap().count();
+        let before = count();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(world.join("region").join("r.0.0.mca")).unwrap();
+        assert!(mgr.backup_world(&id, "Mon Monde").is_err());
+        assert_eq!(count(), before);
+        drop(held);
+    }
+
+    // A deleted world is still offered, and comes back from its backup.
+    assert!(mgr.delete_world(&id, "Mon Monde"));
+    let all = mgr.list_all_worlds();
+    assert!(all["worlds"].as_array().unwrap().is_empty());
+    assert_eq!(all["removed"][0]["folder"], "Mon Monde");
+    let backup = all["removed"][0]["backups"][0]["filename"].as_str().unwrap();
+    mgr.restore_world_backup(&id, backup).unwrap();
+    assert_eq!(fs::read_to_string(world.join("region").join("r.0.0.mca")).unwrap(), "blocs");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn mods_are_refused_on_a_vanilla_instance() {
     let tmp = temp_dir("vanilla");
     let api = LauncherApi::new(Some(tmp.clone()), String::new(), Arc::new(|_ev: UiEvent| {}));
