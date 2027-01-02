@@ -30,6 +30,8 @@ public final class KzCosmeticsLayer extends RenderLayer<PlayerRenderState, Playe
     private final Vector3f up = new Vector3f();
     private final Vector3f normal = new Vector3f();
     private final float[] xyz = new float[12];
+    private float wingsBack;
+    private float itemBack;
 
     public KzCosmeticsLayer(RenderLayerParent<PlayerRenderState, PlayerModel> parent) {
         super(parent);
@@ -63,7 +65,9 @@ public final class KzCosmeticsLayer extends RenderLayer<PlayerRenderState, Playe
         KzState st = KzState.INSTANCE;
         VertexConsumer vc = null;
         boolean elytra = state.chestEquipment.is(Items.ELYTRA);
-        boolean cape = !elytra && !st.equipped.getOrDefault("cape", "").isEmpty();
+        // What is worn on the back goes behind the cape and the wings.
+        wingsBack = !elytra && !st.equipped.getOrDefault("cape", "").isEmpty() ? 1.5f : 0.0f;
+        itemBack = wingsBack + (!elytra && !st.equipped.getOrDefault("wings", "").isEmpty() ? 2.0f : 0.0f);
         for (var slot : st.equipped.entrySet()) {
             String id = slot.getValue();
             // An elytra takes the place of the cape and the wings.
@@ -81,18 +85,18 @@ public final class KzCosmeticsLayer extends RenderLayer<PlayerRenderState, Playe
                     default -> { }
                 }
                 pose.scale(PX, PX, PX);
-                draw(pose, vc, light, state, part, cape, glass);
+                draw(pose, vc, light, state, part, glass);
                 pose.popPose();
             }
         }
     }
 
-    private void draw(PoseStack pose, VertexConsumer vc, int light, PlayerRenderState state, KzCosmeticModels.Part part, boolean cape, boolean glass) {
+    private void draw(PoseStack pose, VertexConsumer vc, int light, PlayerRenderState state, KzCosmeticModels.Part part, boolean glass) {
         if (glass && !part.hasGlass()) return;
         pose.pushPose();
-        boolean behindCape = cape && (part.move().startsWith("overcape") || part.move().startsWith("flap"));
+        float back = part.move().startsWith("overcape") ? itemBack : part.move().startsWith("flap") ? wingsBack : 0.0f;
         float[] p = part.pos(), r = part.rot();
-        pose.translate(p[0], p[1], p[2] + (behindCape ? 1.5f : 0.0f));
+        pose.translate(p[0], p[1], p[2] + back);
         if (r[2] != 0) pose.mulPose(Axis.ZP.rotationDegrees(r[2]));
         if (r[1] != 0) pose.mulPose(Axis.YP.rotationDegrees(r[1]));
         if (r[0] != 0) pose.mulPose(Axis.XP.rotationDegrees(r[0]));
@@ -117,7 +121,7 @@ public final class KzCosmeticsLayer extends RenderLayer<PlayerRenderState, Playe
                 vc.addVertex(v[i], v[i + 1], v[i + 2], q.argb(), 0.5f, 0.5f, OverlayTexture.NO_OVERLAY, bright, face.x(), face.y(), face.z());
             }
         }
-        for (KzCosmeticModels.Part child : part.children()) draw(pose, vc, light, state, child, cape, glass);
+        for (KzCosmeticModels.Part child : part.children()) draw(pose, vc, light, state, child, glass);
         pose.popPose();
     }
 

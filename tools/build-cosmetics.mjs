@@ -1,4 +1,4 @@
-// Draws the 23 K4ZOKU cosmetics once, for both the launcher preview and the KZ-Client mod.
+// Draws the K4ZOKU cosmetics once, for both the launcher preview and the KZ-Client mod.
 //   node tools/build-cosmetics.mjs
 // writes frontend/cosmetics-models.js and companion-mod/.../assets/kzclient/cosmetics.json (same data).
 //
@@ -549,6 +549,268 @@ const wing = (id, layers, children) => {
     return [shard(a, 0, r, s, i), dot(a - dir * 15, 0, r, s * 1.9, "@1!"), dot(a - dir * 27, 0, r, s * 1.35, "@0.8!"), dot(a - dir * 37, 0, r, s * 0.9, "@0.6!")];
   }) }] });
   items.aura_sparks = [orbit(3, 15, 9.6, 0.42, 1, 0), orbit(3, 3, 8.6, 0.34, -1, 40)];
+}
+
+/* ==================== SECOND SERIES ==================== */
+/** Something round made of boxes. */
+const disc = (y, h, r, col, x = 0, z = 0) => [[1, 0.4], [0.76, 0.76], [0.4, 1]].map(([a, b]) => box(x - r * a, y, z - r * b, 2 * r * a, h, 2 * r * b, col));
+/** Square with worn corners, for the hats. */
+const slab = (y, h, r, col) => [[1, 0.7], [0.86, 0.86], [0.7, 1]].map(([a, b]) => box(-r * a, y, -r * b, 2 * r * a, h, 2 * r * b, col));
+/** Symmetric drawing, from its left half. */
+const sym = (rows, pal) => Grid.text(rows.map((r) => r + [...r].reverse().join("")), pal);
+const flipped = (e) => ({ ...e, f: 1 });
+const SMALL_K = ["W..A", "W.A.", "WA..", "WW..", "W.W.", "W..W", "W..W"];
+const smallK = sprite("small_k", Grid.text(SMALL_K, { W: "#f4f6fb!", A: "@1!" }));
+const flame = (name, pal) => sprite(name, Grid.text(["...O...", "...O...", "..OO.O.", ".OOYOO.", ".OYYYO.", "OOYWYOO", "OYWWWYO", "OYWWWYO", ".OYWYO.", "..OOO.."], pal));
+const cross = (sp, y, px) => [0, 90].map((ry) => ({ p: [0, 0, 0], r: [0, ry, 0], e: [put(sp, 0, y, -0.15, px, 0.3, true)] }));
+
+{
+  // Flames climbing from the bottom of the cape.
+  const g = new Grid(20, 32);
+  g.fill(() => true, (x) => (fold(x) > 0 ? "#1d1219" : "#150d13"));
+  const top = (x, base, amp, ph) => base - amp * Math.abs(Math.sin(x * 0.52 + ph)) ** 1.6 - amp * 0.45 * Math.abs(Math.sin(x * 1.27 + ph));
+  [[21, 9, 0.4, "#8f1d14!"], [23.5, 8.5, 0.9, "#d9431a!"], [27, 8, 0.2, "#ff8a1f!"], [30, 7, 1.1, "#ffc93d!"], [32.5, 5, 0.6, "#fff3b8!"]].forEach(([b, a, ph, col]) => g.fill((x, y) => y > top(x, b, a, ph), col));
+  [[4, 7, 1], [13, 5, 0], [9, 9, 1], [16, 10, 0], [6, 3, 0], [11, 12, 1]].forEach(([x, y, k]) => g.set(x, y, k ? "#ff8a1f!" : "#ffc93d!"));
+  g.rect(0, 0, 20, 1, "#5a1a16");
+  cape("cape_flames", g);
+}
+{
+  // Cherry blossom branch on a night sky.
+  const g = new Grid(20, 32);
+  g.fill(() => true, (x, y) => mix(fold(x) > 0 ? "#232b4d" : "#1e2542", "#5b3a66", Math.floor(y / 4) / 8));
+  g.fill((x, y) => Math.hypot(x - 6, y - 8) < 4.2, "#fde7ea!");
+  g.line(20, 4, 11, 9, 1.8, "#3a2230", 1.2); g.line(12, 8.5, 5, 14, 1.3, "#3a2230", 0.9); g.line(14, 7.5, 15, 15, 1.1, "#3a2230", 0.8);
+  const bloom = (x, y) => { [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => g.set(x + a, y + b, "#ff9ec4")); g.set(x + 1, y + 1, "#f47bad"); g.set(x - 1, y - 1, "#ffc4dc"); g.set(x, y, "#fff2a8"); };
+  [[17, 4], [13, 7], [9, 11], [5, 14], [15, 14], [17, 9]].forEach(([x, y]) => bloom(x, y));
+  [[3, 19], [8, 17], [12, 20], [16, 19], [6, 23], [14, 25], [2, 26], [10, 27], [17, 23]].forEach(([x, y], i) => { g.set(x, y, "#ff9ec4"); if (i % 2) g.set(x + 1, y, "#ffc4dc"); });
+  g.fill((x, y) => y > 29.6 - Math.sin(x * 0.7) * 0.9, (x, y) => ((x + y) % 3 ? "#f47bad" : "#ffc4dc"));
+  cape("cape_sakura", g);
+}
+{
+  // Butterfly: two lobes, dark edge, veins and spots.
+  const g = new Grid(36, 42);
+  const lobe = (cx, cy, a, b, rot) => (x, y) => { const c = Math.cos(rot), s = Math.sin(rot), u = (x - cx) * c + (y - cy) * s, v = -(x - cx) * s + (y - cy) * c; return (u / a) ** 2 + (v / b) ** 2; };
+  const up = lobe(18, 13, 18, 9.5, -0.5), low = lobe(12, 29, 12, 8, 0.7);
+  const paint = (f) => {
+    g.fill((x, y) => f(x, y) < 1, "#12141f");
+    g.fill((x, y) => f(x, y) < 0.74, (x, y) => { const d = Math.hypot(x, y - 20); return d < 10 ? "+0.55!" : d < 17 ? "@1!" : "@0.72!"; });
+  };
+  paint(low); paint(up);
+  [[33, 3], [34, 11], [30, 18]].forEach(([x, y]) => g.line(1, 20, x, y, 0.9, "#12141f"));
+  [[20, 34], [11, 37]].forEach(([x, y]) => g.line(1, 22, x, y, 0.9, "#12141f"));
+  [[31, 7], [30, 10], [27, 5], [26, 14], [18, 35], [15, 36], [20, 31]].forEach(([x, y]) => g.get(x, y) && g.set(x, y, "#ffffff!"));
+  wing("wings_butterfly", [put(sprite("butterfly", g), 0, -9.4, 0, 0.47, 0.45)]);
+}
+{
+  // Phoenix: long feathers of fire, from red to white.
+  const arm = (t) => [1 + t * 21, 16 - Math.sin(t * 2.1) * 11];
+  const row = (n, a0, a1, l0, l1, w, out, mid, hot) => {
+    const g = new Grid(40, 42);
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1), [x, y] = arm(t * 0.95 + 0.02), a = ((a0 + (a1 - a0) * t) * Math.PI) / 180, len = l0 + (l1 - l0) * Math.sin(t * 2), at = (k) => [x + Math.cos(a) * len * k, y + Math.sin(a) * len * k];
+      g.line(x, y, ...at(1), w + 1.4, out, 0.7); g.line(x, y, ...at(0.8), w, mid, 0.6); g.line(x, y, ...at(0.45), w * 0.5, hot, 0.5);
+    }
+    return g;
+  };
+  const far = row(11, 100, 8, 15, 20, 3.4, "#b3261a!", "#e8501c!", "#ff8a1f!"), near = row(11, 94, 8, 8.5, 11, 3, "#ff8a1f!", "#ffc93d!", "#fff6cf!");
+  for (let t = 0; t <= 1; t += 0.02) near.line(...arm(t), ...arm(Math.min(1, t + 0.02)), 2.6, "#fff6cf!");
+  wing("wings_phoenix", [put(sprite("phoenix_far", far), 0, -7.5, 0, 0.47, 0.5), put(sprite("phoenix_near", near), 0, -7.5, 0.45, 0.47, 0.6)]);
+}
+
+/* ---------- hats ---------- */
+const star5 = sprite("hat_star", Grid.text(["...Y...", "..YYY..", "YYYWYYY", ".YYYYY.", ".YY.YY.", ".Y...Y."], { Y: "#ffd34d!", W: "#fff6cf!" }));
+{
+  const card = sprite("ace", Grid.text(["WWWWW", "WWAWW", "WAAAW", "WAAAW", "WWAWW", "WWWWW"], { W: "#f4f6fb", A: "@1!" }));
+  items.hat_tophat = [part("head", [0, -8.1, 0], [-4, 0, 6], [
+    ...slab(-0.5, 0.8, 6.3, "#151722"), ...slab(-7.4, 7, 4.3, "#1e2130"), ...slab(-7.9, 0.7, 4.7, "#2c3045"), ...slab(-2.3, 1.6, 4.45, "@1"),
+    box(-1.3, -2.6, -4.85, 2.6, 2.2, 0.5, "#fbd75f"), box(-0.7, -2.05, -4.95, 1.4, 1.1, 0.3, "#171a25"),
+  ], { c: [{ p: [2.9, -4.6, -4.1], r: [0, -22, 16], e: [put(card, 0, -1.2, -0.2, 0.5, 0.25, true)] }] })];
+}
+{
+  const cone = (r, h, col, rx, rz, extra = [], more = {}) => ({ p: [0, 0, 0], r: [rx, 0, rz], e: [...slab(-h, h + 0.35, r, col), ...extra], h, ...more });
+  const segs = [cone(4.4, 2.5, "#33226a", 0, 0, slab(-1.5, 1.2, 4.6, "@1!")), cone(3.6, 2.5, "#402d86", -4, 2), cone(2.8, 2.5, "#33226a", -6, 5), cone(2, 2.4, "#402d86", -12, 12), cone(1.2, 2.2, "#513ca6", -16, 24, [], { m: "sway", k: 1, c: [{ p: [0, -2.6, 0], r: [0, 0, 0], e: [put(star5, 0, -1.3, -0.2, 0.4, 0.4, true)], m: "twinkle" }] })];
+  for (let i = 1; i < segs.length; i++) segs[i].p = [0, round(-segs[i - 1].h), 0];
+  segs.forEach((s) => delete s.h);
+  const hat = { ...chain(segs), a: "head", p: [0, -8.3, 0], r: [-4, 0, 0] };
+  hat.e.push(...slab(-0.2, 0.75, 6.9, "#281a55"), box(-1.1, -1.7, -4.95, 2.2, 1.9, 0.4, "#fbd75f"), put(star5, -1.5, -4.9, -3.95, 0.3, 0.5, true));
+  items.hat_wizard = [hat];
+}
+{
+  const ring = sprite("cup", Grid.text([".LLLLLLL.", "LAAAAAAAL", "LA.....AL", "LA.....AL", "LA.....AL", "LA.....AL", "LA.....AL", "LAAAAAAAL", ".LLLLLLL."].map((r) => r.replace(/\./g, (c, i) => (i > 0 && i < 8 ? "D" : "."))), { L: "#39425c", A: "@1!", D: "#141724" }));
+  items.hat_headset = [
+    part("head", [0, 0, 0], [0, 0, 0], [
+      box(-5.3, -9.9, -1.2, 10.6, 1.1, 2.4, "#222840"), box(-4, -10.15, -0.4, 8, 0.35, 0.8, "@1!"), box(-3.6, -8.85, -1, 7.2, 0.4, 2, "#0d0f17"),
+      box(-6, -2.5, -5.6, 0.5, 0.5, 4.2, "#39425c"), box(-6, -2.5, -6, 2.6, 0.5, 0.5, "#39425c"), box(-3.6, -2.75, -6.25, 1.4, 1, 1, "@1!"),
+    ]),
+    ...both(part("head", [4.5, 0, 0], [0, 0, 0], [box(0, -9.3, -0.9, 0.9, 4, 1.8, "#2c3245"), box(-0.1, -6, -2, 0.6, 4, 4, "#0d0f17"), box(0.4, -6.4, -2.4, 1.3, 4.8, 4.8, "#222840")],
+      { c: [{ p: [1.7, -4, 0], r: [0, -90, 0], e: [put(ring, 0, -2.07, -0.25, 0.46, 0.3, true), put(smallK, 0, -1.05, -0.45, 0.3, 0.25, true)] }] })).map((q) => { q.c[0].e[1].f = 0; return q; }),
+  ];
+}
+{
+  const pal = { W: "#f7f3fa", S: "#d5cde0", A: "@1", H: "+0.4" };
+  const base = sprite("bunny_low", Grid.text(["SWWAAWWS", "SWWAAWWS", "SWAAAAWS", "SWAAAAWS", "SWAHAAWS", "SWAHAAWS", "SWAHAAWS", "SWAAAAWS", ".SWAAWS.", ".SWWWWS."], pal));
+  const tip = sprite("bunny_tip", Grid.text(["...SS...", "..SWWS..", ".SWWWWS.", ".SWAAWS.", "SWWAAWWS", "SWAAAAWS", "SWAAAAWS", "SWAAAAWS"], pal));
+  const ear = (x, rz, fold) => part("head", [x, -7.8, 0], [0, 0, rz], [put(base, 0, -4.8, -0.5, 0.48, 1, true)], { m: "ear", c: [{ p: [0, -4.7, 0], r: fold, e: [put(tip, 0, -3.8, -0.5, 0.48, 1, true)] }] });
+  items.hat_bunny = [ear(2.1, 8, [-5, 0, 3]), ear(-2.1, -8, [118, 0, 0])];
+}
+{
+  items.hat_cap = [part("head", [0, 0, 0], [0, 0, 0], [
+    box(-4.7, -9.3, -4.7, 9.4, 3, 9.4, "#1e2232"), box(-4, -10.1, -4, 8, 0.9, 8, "#262b3f"), box(-0.6, -10.5, -0.6, 1.2, 0.5, 1.2, "@1"),
+    box(-4.8, -6.85, -4.8, 9.6, 0.5, 9.6, "@1!"), box(-2.2, -9.1, 4.5, 4.4, 1.2, 0.4, "#0d0f17"),
+    put(smallK, 0, -9.55, -5, 0.42, 0.5, true),
+  ], { c: [{ p: [0, -6.5, -4.6], r: [9, 0, 0], e: [box(-4.5, -0.3, -4, 9, 0.6, 4.3, "@0.85"), box(-3.6, -0.29, -4.9, 7.2, 0.58, 0.95, "@0.7"), box(-4.2, 0.2, -3.8, 8.4, 0.25, 3.8, "#10131b")] }] })];
+}
+{
+  const seg = (w, h, col, r) => ({ p: [0, 0, 0], r, e: [box(-w / 2, -h, -w / 2, w, h + 0.3, w, col)], h });
+  const segs = [seg(2.3, 1.6, "#c99b3f", [0, 0, 80]), seg(2, 1.8, "#efe6d2", [0, 0, -16]), seg(1.7, 1.8, "#e2d5b8", [0, 0, -24]), seg(1.3, 1.7, "#d2c19b", [0, 0, -24]), seg(0.8, 1.5, "#8d7a57", [0, 0, -16])];
+  for (let i = 1; i < segs.length; i++) segs[i].p = [0, round(-segs[i - 1].h), 0];
+  segs.forEach((s) => delete s.h);
+  const rivets = [-3.6, -1.8, 1.2, 3].map((x) => box(x, -6.9, -5.15, 0.6, 0.6, 0.4, "#fff2c4"));
+  items.hat_viking = [part("head", [0, 0, 0], [0, 0, 0], [
+    box(-4.75, -9.3, -4.75, 9.5, 3.4, 9.5, "#7f8aa3"), box(-4, -10.3, -4, 8, 1.1, 8, "#97a2ba"), box(-2.6, -10.9, -2.6, 5.2, 0.7, 5.2, "#aeb8cd"),
+    box(-4.95, -7.2, -4.95, 9.9, 1.3, 9.9, "#c99b3f"), box(-0.7, -10.6, -4.95, 1.4, 4, 9.9, "#e0b654"), box(-0.7, -11.2, -2.7, 1.4, 0.5, 5.4, "#e0b654"),
+    box(-0.75, -6.4, -5.25, 1.5, 3.3, 0.6, "#c99b3f"), box(-0.45, -8.9, -5.2, 0.9, 0.9, 0.5, "@1!"), ...rivets,
+  ]), ...both({ ...chain(segs), a: "head", p: [4.5, -8.1, 0] })];
+}
+{
+  const dots = [[-1.2, -11.9, -1.2, 2.4, 0.4, 2.4], [2.4, -11, -3.2, 1.9, 0.5, 1.9], [-4.2, -11, 1, 1.9, 0.5, 2], [1.6, -11, 2, 1.7, 0.5, 1.7], [-3.6, -10.4, -5.35, 1.9, 1.6, 0.5], [1.9, -9.5, -6.75, 1.6, 1.2, 0.5], [-1, -9.7, -6.75, 1.5, 1.3, 0.5], [6.25, -9.7, -1, 0.5, 1.4, 1.9], [-6.75, -9.7, -1.6, 0.5, 1.4, 1.9], [-1.6, -9.7, 6.25, 2, 1.4, 0.5]];
+  items.hat_mushroom = [part("head", [0, 0.5, 0], [-3, 0, 4], [
+    ...slab(-8.2, 0.6, 5.5, "#f2e6d2"), ...slab(-9.9, 1.9, 6.6, "@0.9"), ...slab(-10.9, 1.1, 5.5, "@1"), ...slab(-11.7, 0.9, 3.8, "+0.12"),
+    ...dots.map((d) => box(...d, "#fdfaf3")),
+  ])];
+}
+
+/* ---------- face ---------- */
+{
+  const pal = { W: "#f6f3f7", S: "#c8c1d2", A: "@1!", K: "#11131c", E: "+0.5!", N: "#11131c" };
+  const fox = sym([
+    ".W.......", ".WW......", ".WAW.....", ".WAAW....", ".WAAWW...", ".WWAWWWWW", "WWWWWWWWA", "WWAWWWWWA", "WWWAAWWWW", "WKKWWAWWW", "WWKEKWWWW", "WWWKKKWWW", "SAWWWWWWW", ".SAAWWWWW", "..SWWWWWN", "...SWWWWN", "....SSWKW", "......SSS",
+  ], pal);
+  items.face_kitsune = [
+    part("head", [0, -9.3, 0], [0, 0, 0], [put(sprite("kitsune", fox), 0, 0, -5.05, 0.52, 0.7, true), box(-1.6, 6.5, -5.75, 3.2, 1.9, 0.8, "#f6f3f7"), box(-0.55, 6.35, -5.95, 1.1, 0.75, 0.5, "#11131c")]),
+    ...both(part("head", [4.1, -4.6, 0], [0, 0, 0], [box(0, 0, -4.6, 0.5, 0.7, 9, "#a3202c"), box(0.1, -0.4, -3.9, 0.7, 1.5, 1.3, "@1!")])),
+    part("head", [0, -4.6, 4.1], [0, 0, 0], [box(-4.6, 0, 0, 9.2, 0.7, 0.5, "#a3202c")]),
+  ];
+}
+{
+  const g = Grid.text([".FFF.FFF.", "FAAAFAAAF", "FAWAAAAAF", "FAAAAAAAF", ".FAAAAAF.", "..FAAAF..", "...FAF...", "....F...."].map((r) => r + r), { F: "+0.35", A: "@1!/0.82", W: "#ffffff!/0.95" });
+  items.face_hearts = [
+    part("head", [0, -6, 0], [0, 0, 0], [put(sprite("hearts", g), 0, 0, -5.05, 0.52, 0.5, true)]),
+    ...both(part("head", [4.15, -5.3, 0], [0, 0, 0], [box(0, 0, -4.9, 0.5, 0.7, 6.6, "+0.35"), box(0.02, 0.3, 1, 0.5, 1.4, 0.7, "+0.35")])),
+  ];
+}
+{
+  const hud = sprite("scouter_hud", Grid.text(["A.....", "A..AA.", "..A..A", "..A..A", "...AA.", "AAA..."], { A: "#ffffff!/0.9" }));
+  items.face_scouter = [part("head", [0, 0, 0], [0, 0, 0], [
+    box(4.3, -6.2, -2.2, 1.5, 4, 4.2, "#e9edf6"), box(5.7, -5.4, -1.3, 0.45, 2.4, 2.4, "@1!"), box(4.3, -5.3, -5.1, 0.9, 1.3, 3.2, "#c5cddd"),
+    box(0.6, -6.3, -5.35, 4.5, 3.9, 0.35, "@1!/0.62"), box(0.4, -6.6, -5.45, 4.9, 0.4, 0.55, "#39425c"), box(0.4, -2.5, -5.45, 4.9, 0.4, 0.55, "#39425c"),
+    put(hud, 2.8, -5.7, -5.5, 0.42, 0.12, true),
+    box(4.6, -9, 0, 0.35, 3, 0.35, "#8a94aa"), box(4.5, -9.5, -0.1, 0.55, 0.6, 0.55, "@1!"),
+  ])];
+}
+
+/* ---------- back ---------- */
+{
+  items.outfit_backpack = [
+    part("body", [0, 1, 2.1], [0, 0, 0], [
+      box(-3.3, 0.5, 0, 6.6, 8, 3, "#222840"), box(-3.5, -0.2, -0.05, 7, 3, 3.45, "@0.8"), box(-3.5, 2.7, -0.05, 7, 0.4, 3.5, "+0.25"),
+      box(-2.5, 4.6, 2.9, 5, 3.4, 1.1, "#2c3450"), box(-2.5, 4.5, 2.9, 5, 0.9, 1.25, "@0.65"), box(-0.4, 2.3, 3.3, 0.8, 1.6, 0.45, "#fbd75f"),
+      box(3.2, 4.5, 0.6, 1, 3.3, 1.9, "#1a1f31"), box(-4.2, 4.5, 0.6, 1, 3.3, 1.9, "#1a1f31"),
+      box(-3.9, -1.9, 0.5, 7.8, 1.8, 1.9, "#8b6b45"), box(-2.6, -2, 0.4, 0.7, 2, 2.1, "#171a25"), box(1.9, -2, 0.4, 0.7, 2, 2.1, "#171a25"),
+      flipped(put(smallK, 0, 5.6, 3.8, 0.33, 0.35, true)),
+    ], { m: "overcape" }),
+    ...both(part("body", [0, 0, 0], [0, 0, 0], [box(2, -0.4, -2.7, 1.3, 0.45, 5.2, "@0.65"), box(2, -0.2, -2.75, 1.3, 7, 0.45, "@0.65"), box(1.9, 3.6, -2.95, 1.5, 0.6, 0.4, "#fbd75f")])),
+  ];
+}
+{
+  const fire = flame("jet_flame", { O: "#ff7a1a!", Y: "#ffd34d!", W: "#ffffff!" });
+  items.outfit_jetpack = [
+    part("body", [0, 1, 2.1], [0, 0, 0], [
+      box(-1.2, 1.2, 0.2, 2.4, 5, 2, "#2c3450"), box(-0.7, 2, 2, 1.4, 1.4, 0.5, "@1!"), box(-0.7, 4, 2, 1.4, 0.4, 0.4, "@0.6!"), box(-0.7, 4.8, 2, 1.4, 0.4, 0.4, "@0.6!"),
+      ...[-2.5, 2.5].flatMap((x) => [...disc(0, 7, 1.75, "#d9dfeb", x, 1.8), ...disc(-0.8, 0.9, 1.3, "@1!", x, 1.8), ...disc(-1.4, 0.7, 0.7, "#8a94aa", x, 1.8), ...disc(1.6, 0.6, 1.85, "@1!", x, 1.8), ...disc(5.2, 0.5, 1.85, "#39425c", x, 1.8), ...disc(6.9, 1, 1.2, "#39425c", x, 1.8), ...disc(7.8, 0.8, 1.6, "#1a1f31", x, 1.8)]),
+    ], { m: "overcape", c: [-2.5, 2.5].map((x, i) => ({ p: [x, 8.5, 1.8], r: [180, 0, 0], e: [], c: [{ p: [0, 0, 0], r: [0, 0, 0], e: [], m: "twinkle", k: i * 2, c: cross(fire, -4.2, 0.44) }] })) }),
+    ...both(part("body", [0, 0, 0], [0, 0, 0], [box(2.1, -0.35, -2.6, 1, 0.4, 5, "#1a1f31"), box(2.1, -0.2, -2.65, 1, 7.4, 0.4, "#1a1f31")])),
+    part("body", [0, 0, 0], [0, 0, 0], [box(-3.1, 4, -2.8, 6.2, 0.8, 0.5, "#1a1f31"), box(-0.7, 3.8, -3, 1.4, 1.2, 0.5, "@1!")]),
+  ];
+}
+{
+  const g = new Grid(9, 42);
+  g.rect(3, 1, 3, 9, "#262b3c"); for (let y = 2; y < 10; y += 2) g.rect(3, y, 3, 1, "@0.6");
+  g.rect(3, 0, 3, 1, "#fbd75f"); g.rect(1, 10, 7, 2, "#e0b654").rect(0, 9, 2, 2, "#fbd75f").rect(7, 9, 2, 2, "#fbd75f").rect(4, 10, 1, 2, "@1!");
+  g.poly([[2, 12], [7, 12], [7, 37], [4.5, 42], [2, 37]], "@1!"); g.fill((x, y) => x > 3 && x < 6 && y > 12 && y < 38, "+0.45!"); g.fill((x, y) => x > 4 && x < 5 && y > 12 && y < 39, "#ffffff!");
+  const blade = sprite("twin_blade", g), one = (rz, z) => part("body", [0, 5.6, z], [0, 0, rz], [put(blade, 0, -9.6, 0, 0.46, 0.75, true)], { m: "overcape" });
+  items.outfit_twin_blades = [one(38, 2.5), one(-38, 3.35), part("body", [0, 5.6, 2.2], [0, 0, 0], [box(-1.3, -1.3, 0, 2.6, 2.6, 2.2, "#222840"), box(-0.6, -0.6, 2.1, 1.2, 1.2, 0.4, "@1!")], { m: "overcape" })];
+}
+{
+  const seg = (w, h, col, r, k) => ({ p: [0, 0, 0], r, e: [box(-w / 2, -0.35, -w / 2, w, h + 0.7, w, col), box(-w / 2 + 0.35, -0.2, -w / 2 - 0.3, w - 0.7, h + 0.4, w + 0.6, col)], m: k ? "sway" : undefined, k, h });
+  const segs = [seg(1.5, 1.5, "@0.7", [62, 0, 0], 0), seg(2.3, 1.9, "@0.82", [4, 0, 5], 1), seg(3, 2.1, "@0.92", [12, 0, 5], 2), seg(3.4, 2.2, "@1", [16, 0, 5], 3), seg(3, 1.9, "+0.15", [18, 0, 4], 4), seg(2.3, 1.6, "#f7f3fa", [16, 0, 3], 5), seg(1.3, 1.3, "#ffffff", [12, 0, 2], 6)];
+  for (let i = 1; i < segs.length; i++) segs[i].p = [0, round(segs[i - 1].h), 0];
+  segs.forEach((s) => delete s.h);
+  items.outfit_fox_tail = [{ ...chain(segs), a: "body", p: [0, 10.2, 1.7] }];
+}
+{
+  const g = new Grid(20, 44);
+  g.poly([[5, 24], [1, 21], [0, 25], [3, 30], [1, 36], [4, 42], [10, 44], [16, 42], [19, 36], [17, 30], [20, 24], [18, 20], [14, 24], [12, 26], [8, 26]], "@1");
+  g.edge("@0.55"); g.poly([[7, 27], [13, 27], [16, 32], [13, 38], [8, 36]], "#f4f6fb");
+  g.rect(8, 6, 4, 23, "#5d3c26"); for (let y = 8; y < 29; y += 3) g.rect(8, y, 4, 1, "#d9dfeb");
+  g.rect(7, 30, 6, 1, "#171a25").rect(7, 33, 6, 1, "#171a25").rect(7, 37, 6, 2, "#8a94aa").rect(9, 7, 1, 30, "#fff2c4").rect(10, 7, 1, 30, "#e6ecf7");
+  g.poly([[6, 0], [14, 1], [13, 6], [7, 6]], "@0.8"); [1, 3, 5].forEach((y) => { g.set(5, y, "#d9dfeb"); g.set(14, y, "#d9dfeb"); });
+  g.set(14, 39, "#fbd75f").set(16, 37, "#fbd75f");
+  items.outfit_guitar = [
+    part("body", [0.2, 5, 2.5], [0, 0, 36], [flipped(put(sprite("guitar", g), 0, -11.5, 0, 0.44, 1.1, true))], { m: "overcape" }),
+    part("body", [0, 5.4, -2.75], [0, 0, 40], [box(-0.55, -6.6, 0, 1.1, 13, 0.4, "#171a25"), box(-0.55, -1.2, -0.12, 1.1, 0.5, 0.3, "@1!")]),
+  ];
+}
+{
+  const g = new Grid(20, 24), shape = [[0, 2], [6, 2], [10, 0], [14, 2], [20, 2], [20, 12], [17, 18], [10, 24], [3, 18], [0, 12]];
+  g.poly(shape, (x, y) => (x < 10 === y < 11 ? "#232a42" : "#1a1f31")); g.edge("#c5cddd");
+  const rim = new Grid(20, 24); rim.poly(shape, "#8a94aa"); rim.edge("#e9edf6");
+  rim.fill((x, y) => inside(shape.map(([a, b]) => [10 + (a - 10) * 0.8, 11 + (b - 11) * 0.8]), x, y), null);
+  const k = Grid.text(K, { W: "#f4f6fb!", A: "@1!" });
+  items.outfit_shield = [part("body", [0, 5.6, 2.3], [0, 0, 0], [
+    flipped(put(sprite("shield", g), 0, -5.9, 0, 0.5, 0.8, true)), flipped(put(sprite("shield_rim", rim), 0, -5.9, 0.4, 0.5, 0.8, true)), flipped(put(sprite("big_k", k), 0, -3.5, 0.7, 0.5, 0.45, true)),
+    ...[[-4.2, -4.3], [3.5, -4.3], [-0.35, 4.5]].map(([x, y]) => box(x, y, 1, 0.7, 0.7, 0.5, "@1!")),
+  ], { m: "overcape" })];
+}
+
+/* ---------- auras ---------- */
+{
+  // A small companion that floats beside the shoulder.
+  const eye = sprite("drone_eye", Grid.text([".KKKKKKKK.", "KKKKKKKKKK", "KKAKKKKAKK", "KAAAKKAAAK", "KKAKKKKAKK", "KKKKKKKKKK", ".KKKKKKKK."], { K: "#0c0e16", A: "+0.25!" }));
+  const rotor = (x) => ({ p: [x, -2.4, 0], r: [0, 0, 0], e: [box(-0.25, 0, -0.25, 0.5, 1.4, 0.5, "#39425c")], m: undefined, c: [{ p: [0, 0, 0], r: [0, 0, 0], e: [box(-1.9, -0.2, -0.3, 3.8, 0.2, 0.6, "@0.9!/0.75"), box(-0.3, -0.21, -1.9, 0.6, 0.2, 3.8, "@0.9!/0.75")], m: "spin" }] });
+  items.aura_drone = [part("root", [10.5, -5.5, -0.5], [0, 8, 0], [], { m: "bob", c: [{ p: [0, 0, 0], r: [0, 0, 0], e: [
+    box(-2.6, -1.9, -2, 5.2, 3.8, 4, "#e9edf6"), box(-2.1, -2.4, -1.6, 4.2, 0.6, 3.2, "#c5cddd"), box(-2.1, 1.8, -1.6, 4.2, 0.6, 3.2, "#8a94aa"), box(-2.7, 0.9, -2.1, 5.4, 0.45, 4.2, "@1!"),
+    put(eye, 0, -1.5, -2.3, 0.46, 0.4, true), box(-3.5, -0.9, -0.7, 1, 1.5, 1.4, "#39425c"), box(2.5, -0.9, -0.7, 1, 1.5, 1.4, "#39425c"), box(-0.5, 2.3, -0.5, 1, 0.8, 1, "@1!"),
+  ], c: [rotor(-3), rotor(3)] }] })];
+}
+{
+  const ball = (r, a, b) => [...disc(-r * 0.45, r * 0.9, r, a), ...disc(-r * 0.85, r * 0.45, r * 0.78, b), ...disc(r * 0.4, r * 0.45, r * 0.78, b)];
+  const planet = (ang, r, k, e, c = []) => ({ p: [0, 0, 0], r: [0, ang, 0], e: [], m: "bob", k, c: [{ p: [0, 0, r], r: [0, 0, 14], e, c }] });
+  const ring = new Grid(18, 18); ring.ring(9, 9, 6.2, 8.9, "#f6d9a0!").ring(9, 9, 7.2, 7.9, "#c9975a!");
+  const trail = (from, n, r, col) => Array.from({ length: n }, (_, i) => ({ p: [0, 0, 0], r: [0, from - i * 9, 0], e: [box(-0.2, -0.2, r, 0.4, 0.4, 0.4, col)] }));
+  const orbit = (y, rx, rz, m, c) => part("root", [0, y, 0], [rx, 0, rz], [], { c: [{ p: [0, 0, 0], r: [0, 0, 0], e: [], m, c }] });
+  items.aura_planets = [
+    orbit(7, 10, 9, "spin", [planet(95, 11, 0, ball(2, "#e8b873", "#c98f4e"), [{ p: [0, 0, 0], r: [90, 0, 0], e: [put(sprite("saturn", ring), 0, -3.87, -0.1, 0.43, 0.2, true)] }]), planet(275, 11, 1, [...ball(1.7, "#3f8cff", "#6fb0ff"), box(-0.6, -0.7, -1.8, 1.4, 1, 0.5, "#56c271"), box(1.2, -0.3, -0.9, 0.6, 0.9, 1.2, "#56c271"), box(-0.9, -0.3, 1.35, 1.5, 1, 0.5, "#56c271")]), ...trail(66, 7, 11, "#ffffff!"), ...trail(252, 7, 11, "#ffffff!")]),
+    orbit(13, -11, -8, "spinR", [planet(190, 9, 2, ball(1.3, "#e2593b", "#b83e2a")), planet(10, 9, 3, ball(1.5, "@1!", "+0.4!")), ...trail(246, 5, 9, "@0.8!"), ...trail(66, 5, 9, "@0.8!")]),
+  ];
+}
+{
+  const pal = { A: "@1!", H: "+0.6!" };
+  const one = sprite("note_one", Grid.text(["...HA..", "...H.A.", "...H..A", "...H..A", "...H...", ".AAH...", "AAAH...", ".AA...."], pal)), two = sprite("note_two", Grid.text(["..HHHHHH", "..HAAAAH", "..H....H", "..H....H", "..H....H", "AAH..AAH", "AAA..AAA", ".A....A."], pal));
+  const note = (sp, ang, y, r, s, k) => ({ p: [0, y, 0], r: [0, ang, 0], e: [], m: "bob", k, c: [{ p: [0, 0, r], r: [0, 0, 0], e: [], m: "twinkle", k, c: [{ p: [0, 0, 0], r: [0, 0, 0], e: [put(sp, 0, -4 * s, -0.4, s, 0.8, true)] }] }] });
+  items.aura_notes = [
+    part("root", [0, 0, 0], [0, 0, 0], [], { m: "spin", c: [note(two, 120, 15, 9.5, 0.56, 0), note(one, 200, 11, 9, 0.56, 1), note(two, 320, 18, 9.5, 0.5, 2)] }),
+    part("root", [0, 0, 0], [0, 0, 0], [], { m: "spinR", c: [note(one, 130, 1, 9, 0.52, 3), note(two, 235, -3, 8.6, 0.48, 4), note(one, 20, 4, 9.2, 0.48, 5)] }),
+  ];
+}
+{
+  const fire = flame("aura_flame", { O: "@0.85!", Y: "+0.35!", W: "#ffffff!" });
+  const ring = new Grid(44, 44); ring.ring(22, 22, 19.4, 21.9, "@0.6!").ring(22, 22, 20.3, 21.2, "+0.4!");
+  const one = (i, n, r, s) => ({ p: [0, 0, 0], r: [0, (i * 360) / n, 0], e: [], c: [{ p: [0, 0, r], r: [0, 0, 0], e: [], m: "twinkle", k: i * 2, c: cross(fire, -10 * s, s) }] });
+  items.aura_flames = [part("root", [0, 23.7, 0], [0, 0, 0], [], { m: "spin", c: [
+    { p: [0, 0, 0], r: [90, 0, 0], e: [put(sprite("flame_ring", ring), 0, -8.8, 0, 0.4, 0.12, true)] },
+    ...Array.from({ length: 10 }, (_, i) => one(i, 10, 8.3, i % 2 ? 0.34 : 0.48)),
+  ] })];
 }
 
 /* ---------- output ---------- */

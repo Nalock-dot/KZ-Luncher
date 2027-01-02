@@ -450,7 +450,7 @@ fn test_skins_cosmetics_profile_auth_and_mrpack() {
 
     // Cosmetics & Profile
     let mut cos = CosmeticsLocker::new(&tmp);
-    assert_eq!(cos.get_state()["catalog"].as_array().unwrap().len(), 23);
+    assert_eq!(cos.get_state()["catalog"].as_array().unwrap().len(), 47);
     let preset_state = cos.save_preset("Ma Tenue");
     assert!(preset_state["presets"].as_array().unwrap().len() >= 3);
 
@@ -698,7 +698,7 @@ fn test_rust_api_covers_100_percent_of_frontend_calls() {
     let sink = Arc::new(|_ev: UiEvent| {});
     let api = LauncherApi::new(Some(tmp.clone()), String::new(), sink);
     let init = api.dispatch("get_initial_state", &[]).unwrap();
-    assert_eq!(init["app_version"], "2.3.10");
+    assert_eq!(init["app_version"], "2.3.11");
     assert_eq!(init["settings"]["theme"], "aurora");
 
     let mona = api.dispatch("redeem_secret_code", &[json!("mona")]).unwrap();

@@ -2,7 +2,7 @@
 ; Compile with Inno Setup 6 (https://jrsoftware.org/isinfo.php): iscc installer.iss
 
 #define MyAppName "KZ-Luncher"
-#define MyAppVersion "2.3.10"
+#define MyAppVersion "2.3.11"
 #define MyAppPublisher "K4ZOKU"
 #define MyAppURL "https://k4zoku.com/"
 #define MyAppExeName "KZ-Luncher.exe"

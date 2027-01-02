@@ -36,14 +36,18 @@ public final class KzState {
             new CosmeticOption("cape_k4zoku_cyber", "Cape K4ZOKU Cyber"),
             new CosmeticOption("cape_k4zoku_royal", "Cape Royale"),
             new CosmeticOption("cape_k4zoku_cozy", "Cape Pastel"),
-            new CosmeticOption("cape_k4zoku_eclipse", "Cape Éclipse")
+            new CosmeticOption("cape_k4zoku_eclipse", "Cape Éclipse"),
+            new CosmeticOption("cape_flames", "Cape Brasier"),
+            new CosmeticOption("cape_sakura", "Cape Sakura")
         ));
         CATALOG.put("wings", List.of(
             new CosmeticOption("", "Aucunes"),
             new CosmeticOption("wings_cyber", "Ailes Cyber K4ZOKU"),
             new CosmeticOption("wings_dragon", "Ailes Dragon"),
             new CosmeticOption("wings_angel", "Ailes Séraphin"),
-            new CosmeticOption("wings_phantom", "Ailes Fantôme")
+            new CosmeticOption("wings_phantom", "Ailes Fantôme"),
+            new CosmeticOption("wings_butterfly", "Ailes Papillon"),
+            new CosmeticOption("wings_phoenix", "Ailes Phénix")
         ));
         CATALOG.put("hat", List.of(
             new CosmeticOption("", "Aucun"),
@@ -51,25 +55,45 @@ public final class KzState {
             new CosmeticOption("hat_halo", "Halo Céleste"),
             new CosmeticOption("hat_horns", "Cornes Oni"),
             new CosmeticOption("hat_cat_ears", "Oreilles Néko"),
-            new CosmeticOption("hat_bandana", "Bandeau K4ZOKU")
+            new CosmeticOption("hat_bandana", "Bandeau K4ZOKU"),
+            new CosmeticOption("hat_tophat", "Haut-de-forme"),
+            new CosmeticOption("hat_wizard", "Chapeau de Sorcier"),
+            new CosmeticOption("hat_headset", "Casque Gamer K4ZOKU"),
+            new CosmeticOption("hat_bunny", "Oreilles de Lapin"),
+            new CosmeticOption("hat_cap", "Casquette K4ZOKU"),
+            new CosmeticOption("hat_viking", "Casque Viking"),
+            new CosmeticOption("hat_mushroom", "Chapeau Champignon")
         ));
         CATALOG.put("face", List.of(
             new CosmeticOption("", "Aucun"),
             new CosmeticOption("face_visor", "Visière Cyber"),
             new CosmeticOption("face_shades", "Lunettes Pixel 3D"),
             new CosmeticOption("face_mask", "Masque Tactique KZ"),
-            new CosmeticOption("face_blush", "Étoiles Pastel")
+            new CosmeticOption("face_blush", "Étoiles Pastel"),
+            new CosmeticOption("face_kitsune", "Masque Kitsune"),
+            new CosmeticOption("face_hearts", "Lunettes Cœur"),
+            new CosmeticOption("face_scouter", "Scouter Cyber")
         ));
         CATALOG.put("outfit", List.of(
             new CosmeticOption("", "Aucun"),
             new CosmeticOption("outfit_hoodie_kz", "Katana K4ZOKU"),
             new CosmeticOption("outfit_jacket_tech", "Épaulettes Cyber"),
-            new CosmeticOption("outfit_jersey_esport", "Écharpe K4ZOKU")
+            new CosmeticOption("outfit_jersey_esport", "Écharpe K4ZOKU"),
+            new CosmeticOption("outfit_backpack", "Sac à dos K4ZOKU"),
+            new CosmeticOption("outfit_jetpack", "Jetpack"),
+            new CosmeticOption("outfit_twin_blades", "Lames Jumelles"),
+            new CosmeticOption("outfit_fox_tail", "Queue de Renard"),
+            new CosmeticOption("outfit_guitar", "Guitare Électrique"),
+            new CosmeticOption("outfit_shield", "Bouclier K4ZOKU")
         ));
         CATALOG.put("aura", List.of(
             new CosmeticOption("", "Aucune"),
             new CosmeticOption("aura_ring", "Anneau d'Énergie"),
-            new CosmeticOption("aura_sparks", "Orbite Voxels")
+            new CosmeticOption("aura_sparks", "Orbite Voxels"),
+            new CosmeticOption("aura_drone", "Drone K4ZOKU"),
+            new CosmeticOption("aura_planets", "Système Solaire"),
+            new CosmeticOption("aura_notes", "Notes de Musique"),
+            new CosmeticOption("aura_flames", "Cercle de Flammes")
         ));
     }
 

@@ -101,7 +101,9 @@
     el.className = "kzc-part";
     const [x, y, z] = q.p;
     const [rx, ry, rz] = q.r || [0, 0, 0];
-    const behind = equipped.cape && /^(overcape|flap)/.test(q.m || "") ? 1.5 : 0;
+    // What is worn on the back goes behind the cape and the wings.
+    const onBack = /^overcape/.test(q.m || "");
+    const behind = (equipped.cape && (onBack || /^flap/.test(q.m || "")) ? 1.5 : 0) + (equipped.wings && onBack ? 2 : 0);
     el.style.transform = `translate3d(${x * U}px,${y * U}px,${-(z + behind) * U}px) rotateZ(${rz}deg) rotateY(${-ry}deg) rotateX(${-rx}deg)`;
     let holder = el;
     if (q.m && !q.m.startsWith("overcape")) {
@@ -203,8 +205,26 @@
     hat_horns: { on: ["head"], at: [0, -7.8, 0], size: 19, yaw: 28, pitch: 10 },
     hat_cat_ears: { on: ["head"], at: [0, -7, 0], size: 17, yaw: 18, pitch: 8 },
     outfit_jacket_tech: { on: ["head", "body", "armL", "armR"], at: [0, 1, 0], size: 20, yaw: 34, pitch: 18 },
-    hat_halo: { on: ["head"], at: [0, -8, 0], size: 19, yaw: 26, pitch: 12 },
+    hat_halo: { on: ["head"], at: [0, -8, 0], size: 19, yaw: 26, pitch: -12 },
     hat_bandana: { on: ["head"], at: [0, -4.8, 1], size: 17, yaw: 40, pitch: 10 },
+    wings_butterfly: { on: ["head", "body"], at: [0, 2.6, 0], size: 29, yaw: 194, pitch: 6 },
+    wings_phoenix: { on: ["head", "body"], at: [0, 3, 0], size: 31, yaw: 194, pitch: 6 },
+    hat_tophat: { on: ["head"], at: [0, -8.4, 0], size: 20, yaw: 28, pitch: 12 },
+    hat_wizard: { on: ["head"], at: [0, -12, 0], size: 27, yaw: 34, pitch: 12 },
+    hat_headset: { on: ["head"], at: [0, -5.2, 0], size: 16, yaw: 34, pitch: 10 },
+    hat_bunny: { on: ["head"], at: [0, -8.6, 0], size: 20, yaw: 22, pitch: 8 },
+    hat_cap: { on: ["head"], at: [0, -6, -1.5], size: 17, yaw: 34, pitch: 14 },
+    hat_viking: { on: ["head"], at: [0, -7.6, 0], size: 20, yaw: 24, pitch: 12 },
+    hat_mushroom: { on: ["head"], at: [0, -6.4, 0], size: 18, yaw: 28, pitch: 18 },
+    face_kitsune: { on: ["head"], at: [0, -4.8, 0], size: 14.5, yaw: 28, pitch: 7 },
+    face_scouter: { on: ["head"], at: [0, -4.8, 0], size: 14.5, yaw: -38, pitch: 7 },
+    outfit_backpack: { on: ["head", "body", "armL", "armR"], at: [0, 3, 0], size: 22, yaw: 212, pitch: 12 },
+    outfit_jetpack: { on: ["head", "body", "armL", "armR"], at: [0, 4, 0], size: 25, yaw: 212, pitch: 10 },
+    outfit_twin_blades: { on: ["head", "body", "armL", "armR"], at: [0, 4, 0], size: 26, yaw: 202, pitch: 8 },
+    outfit_fox_tail: { on: ["body", "armL", "armR", "legs"], at: [0, 10, 3], size: 24, yaw: 232, pitch: 10 },
+    outfit_guitar: { on: ["head", "body", "armL", "armR"], at: [0, 4, 0], size: 26, yaw: 204, pitch: 8 },
+    outfit_shield: { on: ["head", "body", "armL", "armR"], at: [0, 3.4, 0], size: 23, yaw: 210, pitch: 10 },
+    aura_drone: { on: ["head", "body", "armL", "armR"], at: [5, -1.5, 0], size: 25, yaw: 20, pitch: 8 },
     outfit_hoodie_kz: { on: ["head", "body", "armL", "armR"], at: [0, 2.5, 0], size: 25, yaw: 206, pitch: 8 },
   };
 
@@ -219,7 +239,7 @@
     for (const q of MODELS.items[item.id] || []) partQuads(quads, q, move(...ANCHORS[q.a]), accent);
 
     // Camera: in front of the character (low z), turned by yaw and pitch, with a little perspective.
-    const cam = mul(mul(rotX(-view.pitch), rotY(-view.yaw)), move(-view.at[0], -view.at[1], -view.at[2]));
+    const cam = mul(mul(rotX(view.pitch), rotY(-view.yaw)), move(-view.at[0], -view.at[1], -view.at[2]));
     const S = 2, w = W * S, h = H * S, scale = h / view.size, dist = view.size * 2.6;
     const rgba = new Float32Array(w * h * 4), depth = new Float32Array(w * h).fill(1e9), glow = new Uint8ClampedArray(w * h * 4);
     const sun = [-0.38, -0.72, -0.58];
