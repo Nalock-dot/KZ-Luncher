@@ -1009,3 +1009,12 @@ fn test_unreadable_config_is_not_overwritten() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "original");
     let _ = fs::remove_dir_all(&tmp);
 }
+
+
+#[test]
+fn test_minecraft_profile_404_error_message() {
+    let not_owned = kz_luncher::auth::minecraft_profile_error(404, "NOT_FOUND");
+    assert!(not_owned.contains("ne possède pas Minecraft"));
+    let other = kz_luncher::auth::minecraft_profile_error(500, "server error");
+    assert!(other.contains("code 500"));
+}

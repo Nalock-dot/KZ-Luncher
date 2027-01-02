@@ -214,6 +214,17 @@ pub fn minecraft_login_error(status: u16, reason: &str) -> String {
     }
 }
 
+/// Clear message when `/minecraft/profile` rejects the signed-in Microsoft account.
+/// Mojang returns 404 when the account does not own Minecraft: Java Edition (or has no profile yet).
+pub fn minecraft_profile_error(status: u16, reason: &str) -> String {
+    if status == 404 {
+        "Ce compte Microsoft ne possède pas Minecraft : Java Edition (ou aucun profil Minecraft n'a encore été créé sur minecraft.net).".to_string()
+    } else {
+        let detail = if reason.is_empty() { format!("code {status}") } else { format!("code {status} : {reason}") };
+        format!("Impossible de récupérer ton profil Minecraft. Réessaie dans quelques minutes. ({detail})")
+    }
+}
+
 pub fn exchange_ms_token_for_mc(
     ms_access_token: &str,
     refresh_token: &str,
@@ -291,7 +302,18 @@ pub fn exchange_ms_token_for_mc(
         .get(MC_PROFILE_URL)
         .set("Authorization", &format!("Bearer {mc_token}"))
         .call()
-        .map_err(|e| format!("Impossible de récupérer le profil Minecraft : {e}"))?
+        .map_err(|e| match e {
+            ureq::Error::Status(status, resp) => {
+                let body = resp.into_json::<Value>().unwrap_or(Value::Null);
+                let reason = body
+                    .get("errorMessage")
+                    .or_else(|| body.get("error"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                minecraft_profile_error(status, reason)
+            }
+            e => format!("Impossible de récupérer le profil Minecraft : {e}"),
+        })?
         .into_json()
         .map_err(|e| e.to_string())?;
 

@@ -1,6 +1,6 @@
 [package]
 name = "kz-luncher"
-version = "2.3.11"
+version = "2.3.12"
 edition = "2021"
 description = "KZ-Luncher v2.3 — Native Rust Minecraft Launcher with WebView2 & KZ-Client Companion Sync"
 

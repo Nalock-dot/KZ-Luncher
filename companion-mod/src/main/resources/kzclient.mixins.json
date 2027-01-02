@@ -13,7 +13,8 @@
     "PlayerRendererMixin",
     "GameRendererMixin",
     "LightTextureMixin",
-    "CameraMixin"
+    "CameraMixin",
+    "ChatComponentMixin"
   ],
   "injectors": {
     "defaultRequire": 1
