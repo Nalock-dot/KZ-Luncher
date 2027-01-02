@@ -1,6 +1,6 @@
 [package]
 name = "kz-luncher"
-version = "2.3.8"
+version = "2.3.9"
 edition = "2021"
 description = "KZ-Luncher v2.3 — Native Rust Minecraft Launcher with WebView2 & KZ-Client Companion Sync"
 
@@ -32,6 +32,7 @@ url = "2"
 walkdir = "2"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_NetworkManagement_Dns",
     "Win32_Security_Cryptography",
     "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",

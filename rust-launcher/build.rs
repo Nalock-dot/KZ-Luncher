@@ -122,11 +122,11 @@ BEGIN\n\
     BEGIN\n\
       VALUE \"CompanyName\", \"K4ZOKU\"\n\
       VALUE \"FileDescription\", \"KZ-Luncher v2.3 - Native Rust Minecraft Launcher\"\n\
-      VALUE \"FileVersion\", \"2.3.8.0\"\n\
+      VALUE \"FileVersion\", \"2.3.9.0\"\n\
       VALUE \"InternalName\", \"KZ-Luncher\"\n\
       VALUE \"OriginalFilename\", \"KZ-Luncher.exe\"\n\
       VALUE \"ProductName\", \"KZ-Luncher\"\n\
-      VALUE \"ProductVersion\", \"2.3.8\"\n\
+      VALUE \"ProductVersion\", \"2.3.9\"\n\
     END\n\
   END\n\
   BLOCK \"VarFileInfo\"\n\

@@ -445,3 +445,84 @@ fn only_one_fps_counter() {
     assert!(counter(), "KZ-Client display turned off");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// One status answer, slow to come, then the ping packet sent back at once.
+fn fake_server(status: &'static str, slow_ms: u64) -> u16 {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for sock in listener.incoming() {
+            let mut sock = sock.unwrap();
+            let mut len = [0u8; 1];
+            for _ in 0..2 {
+                sock.read_exact(&mut len).unwrap();
+                sock.read_exact(&mut vec![0u8; len[0] as usize]).unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(slow_ms));
+            let varint = |n: usize| vec![(n & 0x7F) as u8 | 0x80, (n >> 7) as u8];
+            let mut out = varint(status.len() + 3);
+            out.push(0);
+            out.extend(varint(status.len()));
+            out.extend(status.as_bytes());
+            sock.write_all(&out).unwrap();
+            let mut ping = [0u8; 10];
+            if sock.read_exact(&mut ping).is_ok() {
+                let _ = sock.write_all(&ping);
+            }
+        }
+    });
+    port
+}
+
+#[test]
+fn server_ping_measures_the_trip_and_refuses_a_remote_icon() {
+    let port = fake_server(
+        r#"{"version":{"name":"1.21.4"},"players":{"online":12,"max":50},"description":"§aSalut","favicon":"https://exemple.invalid/i.png"}"#,
+        600,
+    );
+    let res = kz_luncher::server_ping::ping_server(&format!("127.0.0.1:{port}"), 2.5);
+    assert_eq!(res["online"], true, "{res}");
+    assert_eq!(res["players_online"], 12);
+    assert_eq!(res["motd"], "Salut");
+    assert_eq!(res["favicon"], "");
+    assert!(res["latency_ms"].as_i64().unwrap() < 400, "{res}");
+}
+
+#[test]
+fn servers_keep_their_favorites_and_stay_unique() {
+    let tmp = temp_dir("servers");
+    let port = fake_server(r#"{"players":{"online":1,"max":2},"description":"test"}"#, 0);
+    let (a, b) = (format!("127.0.0.1:{port}"), format!("localhost:{port}"));
+    // An old config: no "favorite", and a server that used to be dropped at every start.
+    fs::write(
+        tmp.join("config.json"),
+        json!({"settings": {"saved_servers": [
+            {"name": "A", "address": a}, {"name": "B", "address": b}, {"name": "Deux", "address": "2b2t.org"}
+        ]}})
+        .to_string(),
+    )
+    .unwrap();
+    let saved = || -> Vec<(String, String, bool)> {
+        let cfg = kz_luncher::config::ConfigManager::new(Some(tmp.clone()));
+        let list = cfg.settings.saved_servers.iter();
+        list.map(|s| (s.name.clone(), s.address.clone(), s.favorite)).collect()
+    };
+    assert_eq!(saved().len(), 3);
+
+    let api = LauncherApi::new(Some(tmp.clone()), String::new(), Arc::new(|_ev: UiEvent| {}));
+    api.dispatch("remove_server", &[json!("2b2t.org")]).unwrap();
+    api.dispatch("set_server_favorite", &[json!(b), json!(true)]).unwrap();
+    assert_eq!(saved(), [("B".into(), b.clone(), true), ("A".into(), a.clone(), false)]);
+
+    for refused in ["", "http://a.fr", "a b.fr", "a.fr:port", &b.to_uppercase()] {
+        assert!(api.dispatch("add_server", &[json!("X"), json!(refused)]).is_err(), "{refused}");
+    }
+    assert!(api.dispatch("update_server", &[json!(a), json!("A"), json!(b)]).is_err());
+    let list = api.dispatch("update_server", &[json!(b), json!("Potes"), json!(b)]).unwrap();
+    assert_eq!(list[0]["name"], "Potes");
+    assert_eq!(list[0]["favorite"], true);
+    assert_eq!(list[0]["online"], true, "{list}");
+    assert_eq!(saved()[0], ("Potes".into(), b, true));
+    let _ = fs::remove_dir_all(&tmp);
+}

@@ -687,7 +687,7 @@ fn test_rust_api_covers_100_percent_of_frontend_calls() {
     let sink = Arc::new(|_ev: UiEvent| {});
     let api = LauncherApi::new(Some(tmp.clone()), String::new(), sink);
     let init = api.dispatch("get_initial_state", &[]).unwrap();
-    assert_eq!(init["app_version"], "2.3.8");
+    assert_eq!(init["app_version"], "2.3.9");
     assert_eq!(init["settings"]["theme"], "aurora");
 
     let mona = api.dispatch("redeem_secret_code", &[json!("mona")]).unwrap();

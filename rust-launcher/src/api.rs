@@ -84,6 +84,20 @@ const PROFILE_IMPORT_KEYS: &[&str] = &[
 
 const MAX_PROFILE_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 
+/// An address Minecraft can join: a domain or an IP, with an optional port.
+fn clean_server_address(raw: &str) -> Result<String, String> {
+    let addr = raw.trim();
+    let bad = addr.is_empty()
+        || addr.chars().any(|c| c.is_whitespace() || "/\\\"'<>".contains(c))
+        || addr
+            .rsplit_once(':')
+            .is_some_and(|(host, port)| host.is_empty() || port.parse::<u16>().is_err());
+    if bad {
+        return Err("Adresse du serveur invalide. Exemple : play.monserveur.fr".to_string());
+    }
+    Ok(addr.to_string())
+}
+
 /// Files a `.kzprofile` may write in the launcher folder, besides its settings.
 fn is_profile_file(name: &str) -> bool {
     if matches!(name, "cosmetics.json" | "global_options.txt") {
@@ -470,33 +484,74 @@ impl LauncherApi {
             "add_server" => {
                 let name_in = arg_str(args, 0, "");
                 let addr_in = arg_str(args, 1, "");
-                let clean_addr = addr_in.trim().to_string();
+                let clean_addr = clean_server_address(&addr_in)?;
                 let clean_name = if name_in.trim().is_empty() {
                     clean_addr.clone()
                 } else {
                     name_in.trim().to_string()
                 };
-                if clean_addr.is_empty() {
-                    return Err("Adresse du serveur invalide.".to_string());
-                }
                 let servers = {
                     let mut cfg = self.config.lock().unwrap();
-                    if !cfg
+                    if cfg
                         .settings
                         .saved_servers
                         .iter()
                         .any(|s| s.address.eq_ignore_ascii_case(&clean_addr))
                     {
-                        cfg.settings.saved_servers.push(SavedServer {
-                            name: clean_name,
-                            address: clean_addr,
-                        });
-                        cfg.save();
+                        return Err("Ce serveur est déjà dans ta liste.".to_string());
                     }
+                    cfg.settings.saved_servers.push(SavedServer {
+                        name: clean_name,
+                        address: clean_addr,
+                        favorite: false,
+                    });
+                    cfg.save();
                     cfg.settings.saved_servers.clone()
                 };
                 self.sync_companion_all();
                 Ok(Value::Array(ping_servers_batch(&servers)))
+            }
+            "update_server" => {
+                let old = arg_str(args, 0, "");
+                let name = arg_str(args, 1, "").trim().to_string();
+                let address = clean_server_address(&arg_str(args, 2, ""))?;
+                let servers = {
+                    let mut cfg = self.config.lock().unwrap();
+                    let list = &mut cfg.settings.saved_servers;
+                    if list
+                        .iter()
+                        .any(|s| s.address != old && s.address.eq_ignore_ascii_case(&address))
+                    {
+                        return Err("Ce serveur est déjà dans ta liste.".to_string());
+                    }
+                    let Some(srv) = list.iter_mut().find(|s| s.address == old) else {
+                        return Err("Serveur introuvable.".to_string());
+                    };
+                    srv.name = if name.is_empty() { address.clone() } else { name };
+                    srv.address = address;
+                    cfg.save();
+                    cfg.settings.saved_servers.clone()
+                };
+                self.sync_companion_all();
+                Ok(Value::Array(ping_servers_batch(&servers)))
+            }
+            // Favorites come first, here and in the game menu, which offers the first server.
+            "set_server_favorite" => {
+                let addr = arg_str(args, 0, "");
+                let favorite = arg_bool(args, 1, true);
+                let servers = {
+                    let mut cfg = self.config.lock().unwrap();
+                    let list = &mut cfg.settings.saved_servers;
+                    let Some(srv) = list.iter_mut().find(|s| s.address == addr) else {
+                        return Err("Serveur introuvable.".to_string());
+                    };
+                    srv.favorite = favorite;
+                    list.sort_by_key(|s| !s.favorite);
+                    cfg.save();
+                    cfg.settings.saved_servers.clone()
+                };
+                self.sync_companion_all();
+                Ok(json!(servers))
             }
             "remove_server" => {
                 let addr = arg_str(args, 0, "");

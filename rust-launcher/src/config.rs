@@ -24,6 +24,8 @@ pub fn default_root_dir() -> PathBuf {
 pub struct SavedServer {
     pub name: String,
     pub address: String,
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 pub fn default_servers() -> Vec<SavedServer> {
@@ -31,10 +33,12 @@ pub fn default_servers() -> Vec<SavedServer> {
         SavedServer {
             name: "Hypixel".to_string(),
             address: "mc.hypixel.net".to_string(),
+            favorite: false,
         },
         SavedServer {
             name: "CubeCraft".to_string(),
             address: "play.cubecraft.net".to_string(),
+            favorite: false,
         },
     ]
 }
@@ -322,11 +326,10 @@ impl ConfigManager {
             "play.wynncraft.com",
             "2b2t.org",
         ];
-        if parsed
-            .settings
-            .saved_servers
+        // Only the complete old default list is removed: one of them alone was added by the player.
+        if legacy_addrs
             .iter()
-            .any(|s| legacy_addrs.contains(&s.address.as_str()))
+            .all(|a| parsed.settings.saved_servers.iter().any(|s| s.address == *a))
         {
             parsed
                 .settings

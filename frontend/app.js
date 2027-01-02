@@ -84,6 +84,7 @@ const I18N = {
     nav_instances: "Instances",
     nav_mods: "Modrinth",
     nav_worlds: "Mondes",
+    nav_servers: "Serveurs",
     nav_skins: "Skins 3D",
     nav_screenshots: "Captures",
     nav_console: "Console",
@@ -145,6 +146,7 @@ const I18N = {
     nav_instances: "Instances",
     nav_mods: "Modrinth",
     nav_worlds: "Worlds",
+    nav_servers: "Servers",
     nav_skins: "3D Skins",
     nav_screenshots: "Screenshots",
     nav_console: "Console",
@@ -427,6 +429,9 @@ function switchTab(tabId) {
     renderSkins();
   } else if (tabId === "worlds") {
     loadWorlds();
+  } else if (tabId === "servers") {
+    renderServersPage();
+    if (Date.now() - serversPingedAt > 30000) refreshServers();
   } else if (tabId === "screenshots") {
     loadScreenshots();
   } else if (tabId === "storage") {
@@ -1615,6 +1620,7 @@ async function loadStorage() {
 
 /* ==================== SERVERS, NEWS, SETTINGS & ACCOUNTS ==================== */
 function renderServers() {
+  renderServersPage();
   const grid = document.getElementById("servers-grid");
   if (!state.servers.length) {
     grid.innerHTML = `<div class="muted">Aucun serveur enregistré. Clique sur "+ Serveur" pour ajouter le tien.</div>`;
@@ -1951,13 +1957,26 @@ window.playSpecificInstance = async (id) => {
 };
 
 window.quickJoinServer = async (address) => {
-  showToast(`Lancement vers ${address}...`, "info");
+  if (!getActiveInstance()) {
+    showToast("Crée d'abord une instance pour rejoindre un serveur.", "error");
+    return;
+  }
+  if (!state.isLaunching && !state.isGameRunning) {
+    switchTab("home"); // the launch progress is shown there
+    showToast(`Lancement vers ${address}...`, "info");
+  }
   await launchCurrent(address);
 };
 
 window.removeServer = async (address) => {
-  state.servers = await api().remove_server(address);
-  renderServers();
+  const name = state.servers.find((s) => s.address === address)?.name || address;
+  const accepted = await askConfirm({
+    title: "Retirer ce serveur ?",
+    text: `${name} (${address}) sera retiré de ta liste. Tu pourras le rajouter avec son adresse.`,
+    okLabel: "Retirer",
+  });
+  if (!accepted) return;
+  setServers(await api().remove_server(address));
   showToast("Serveur retiré");
 };
 
@@ -2350,6 +2369,123 @@ window.deleteMod = async (instanceId, filename) => {
   state.instances = await api().list_instances();
   renderAll();
 };
+
+/* ==================== SERVERS PAGE ==================== */
+let serversPingedAt = 0;
+let pingRun = 0;
+let pinging = false;
+let editedServer = "";
+
+function setServers(list) {
+  pingRun++; // a ping still running would bring back the previous list
+  pinging = false;
+  serversPingedAt = Date.now();
+  state.servers = list;
+  renderServers();
+}
+
+function pingLevel(ms) {
+  return ms < 80 ? "good" : ms < 160 ? "fair" : "poor";
+}
+
+function renderServersPage() {
+  const servers = state.servers;
+  const online = servers.filter((s) => s.online);
+  const players = online.reduce((sum, s) => sum + Number(s.players_online || 0), 0);
+  document.getElementById("btn-servers-refresh").disabled = pinging;
+  document.getElementById("servers-summary").textContent = pinging
+    ? "Actualisation…"
+    : servers.length
+      ? `${online.length} en ligne sur ${servers.length} · ${players.toLocaleString()} joueurs`
+      : "";
+  const select = document.getElementById("servers-instance");
+  select.innerHTML = state.instances
+    .map((i) => `<option value="${escapeHtml(i.id)}">${escapeHtml(i.name)} (${escapeHtml(i.mc_version)})</option>`)
+    .join("");
+  select.value = getActiveInstance()?.id || "";
+  document.getElementById("servers-page").innerHTML = servers.length
+    ? servers.map(serverPageCard).join("")
+    : `<div class="cf-empty-row">${pinging ? "Recherche des serveurs…" : "Aucun serveur. Ajoute celui où tu joues avec tes potes."}</div>`;
+}
+
+function serverPageCard(srv) {
+  const addr = `'${jsArg(srv.address)}'`;
+  const fill = srv.players_max > 0 ? Math.min(100, (srv.players_online / srv.players_max) * 100) : 0;
+  const star = srv.favorite ? "Retirer des favoris" : "Mettre en favori";
+  return `<div class="sv-card${srv.online ? "" : " sv-off"}">
+    <div class="sv-top">
+      ${srv.favicon ? `<img class="sv-icon" src="${escapeHtml(srv.favicon)}" alt="" />` : `<div class="sv-icon">${escapeHtml((srv.name || "?").charAt(0).toUpperCase())}</div>`}
+      <div class="sv-text">
+        <div class="sv-name" title="${escapeHtml(srv.name)}">${escapeHtml(srv.name)}</div>
+        <button class="sv-address" onclick="copyServerAddress(${addr})" title="Copier l'adresse">${escapeHtml(srv.address)}</button>
+      </div>
+      <button class="sv-star${srv.favorite ? " on" : ""}" onclick="toggleServerFavorite(${addr})" title="${star}" aria-label="${star}">
+        <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>
+      </button>
+    </div>
+    <div class="sv-motd" title="${escapeHtml(srv.motd)}">${srv.online ? escapeHtml(srv.motd) : "Ne répond pas pour le moment."}</div>
+    <div class="sv-live">
+      <span>${srv.online ? `<b>${Number(srv.players_online).toLocaleString()}</b> / ${Number(srv.players_max).toLocaleString()} joueurs` : "Hors ligne"}</span>
+      ${srv.online ? `<span class="sv-ping sv-${pingLevel(srv.latency_ms)}">${srv.latency_ms} ms</span>` : ""}
+    </div>
+    <div class="sv-gauge"><i style="width:${fill}%"></i></div>
+    <div class="btn-row sv-actions">
+      <button class="primary-btn" onclick="quickJoinServer(${addr})">Rejoindre</button>
+      <button class="ghost-btn" onclick="editServer(${addr})">Modifier</button>
+      <button class="ghost-btn" onclick="removeServer(${addr})">Retirer</button>
+    </div>
+  </div>`;
+}
+
+window.copyServerAddress = async (address) => {
+  try {
+    await navigator.clipboard.writeText(address);
+    showToast(`Adresse copiée : ${address}`, "success");
+  } catch {
+    showToast("Impossible de copier l'adresse.", "error");
+  }
+};
+
+window.toggleServerFavorite = async (address) => {
+  const favorite = !state.servers.find((s) => s.address === address)?.favorite;
+  try {
+    const saved = await api().set_server_favorite(address, favorite);
+    const known = new Map(state.servers.map((s) => [s.address, s]));
+    state.servers = saved.filter((s) => known.has(s.address)).map((s) => ({ ...known.get(s.address), favorite: s.favorite }));
+    renderServers();
+    if (pinging) refreshServers(); // the running ping still has the previous order
+  } catch (err) {
+    showToast(err?.message || String(err), "error");
+  }
+};
+
+function openServerForm(server = null) {
+  editedServer = server?.address || "";
+  document.getElementById("srv-modal-title").textContent = server ? "Modifier le serveur" : "Ajouter un serveur";
+  document.getElementById("btn-save-server").textContent = server ? "Enregistrer" : "Ajouter";
+  document.getElementById("srv-name").value = server?.name || "";
+  document.getElementById("srv-address").value = server?.address || "";
+  document.getElementById("modal-add-server").classList.remove("hidden");
+}
+
+window.editServer = (address) => openServerForm(state.servers.find((s) => s.address === address));
+
+async function saveServerForm() {
+  const button = document.getElementById("btn-save-server");
+  const name = document.getElementById("srv-name").value.trim();
+  const address = document.getElementById("srv-address").value.trim();
+  const edited = editedServer;
+  button.disabled = true;
+  try {
+    setServers(edited ? await api().update_server(edited, name, address) : await api().add_server(name, address));
+    document.getElementById("modal-add-server").classList.add("hidden");
+    showToast(edited ? "Serveur modifié" : `Serveur ajouté : ${address}`, "success");
+  } catch (err) {
+    showToast(err?.message || String(err), "error");
+  } finally {
+    button.disabled = false;
+  }
+}
 
 /* ==================== WORLDS PAGE ==================== */
 const GAME_MODES = ["Survie", "Créatif", "Aventure", "Spectateur"];
@@ -3181,6 +3317,8 @@ function getCommands() {
     { label: "Ouvrir le dossier .kz-luncher", cat: "Système", run: () => api().open_folder("") },
     { label: "Aller à : Accueil", cat: "Navigation", run: () => switchTab("home") },
     { label: "Aller à : Instances", cat: "Navigation", run: () => switchTab("instances") },
+    { label: "Aller à : Mondes", cat: "Navigation", run: () => switchTab("worlds") },
+    { label: "Aller à : Serveurs", cat: "Navigation", run: () => switchTab("servers") },
     { label: "Aller à : Modrinth", cat: "Navigation", run: () => switchTab("mods") },
     { label: "Aller à : Skins 3D", cat: "Navigation", run: () => switchTab("skins") },
     { label: "Aller à : Captures", cat: "Navigation", run: () => switchTab("screenshots") },
@@ -3384,11 +3522,17 @@ async function warnAboutPackMods(inst) {
 
 /* ==================== ASYNC INITIAL LOADERS ==================== */
 async function refreshServers() {
-  document.getElementById("servers-grid").innerHTML = `<div class="muted">Ping des serveurs en cours...</div>`;
+  const run = ++pingRun;
+  pinging = true;
+  renderServersPage();
+  if (!state.servers.length) document.getElementById("servers-grid").innerHTML = `<div class="muted">Ping des serveurs en cours...</div>`;
   try {
-    state.servers = await api().ping_servers();
-    renderServers();
+    const list = await api().ping_servers();
+    if (run === pingRun) setServers(list);
   } catch {
+    if (run !== pingRun) return;
+    pinging = false;
+    renderServersPage();
     document.getElementById("servers-grid").innerHTML = `<div class="muted">Impossible de ping les serveurs.</div>`;
   }
 }
@@ -3590,19 +3734,16 @@ function setupEvents() {
 
   // Servers
   document.getElementById("btn-refresh-servers").onclick = refreshServers;
-  document.getElementById("btn-open-add-server").onclick = () => {
-    document.getElementById("modal-add-server").classList.remove("hidden");
-  };
-  document.getElementById("btn-save-server").onclick = async () => {
-    const name = document.getElementById("srv-name").value.trim();
-    const address = document.getElementById("srv-address").value.trim();
-    if (!address) return;
-    document.getElementById("modal-add-server").classList.add("hidden");
-    document.getElementById("srv-name").value = "";
-    document.getElementById("srv-address").value = "";
-    state.servers = await api().add_server(name, address);
-    renderServers();
-    showToast(`Serveur ajouté : ${address}`, "success");
+  document.getElementById("btn-servers-refresh").onclick = refreshServers;
+  document.getElementById("btn-open-add-server").onclick = () => openServerForm();
+  document.getElementById("btn-servers-add").onclick = () => openServerForm();
+  document.getElementById("btn-save-server").onclick = saveServerForm;
+  document.getElementById("servers-instance").onchange = async (e) => {
+    const id = e.target.value;
+    await api().select_instance(id);
+    state.settings.active_instance_id = id;
+    renderAll();
+    renderServersPage();
   };
 
   // Modals close & Keyboard shortcuts

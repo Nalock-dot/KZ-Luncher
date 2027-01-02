@@ -89,6 +89,67 @@ pub fn parse_server_address(address: &str) -> (String, u16) {
     (addr.to_string(), 25565)
 }
 
+/// Where a domain really hosts its server (SRV record), as Minecraft looks it up.
+#[cfg(windows)]
+fn resolve_srv(host: &str) -> Option<(String, u16)> {
+    use windows_sys::Win32::NetworkManagement::Dns::{
+        DnsFree, DnsFreeRecordList, DnsQuery_W, DNS_QUERY_STANDARD, DNS_RECORDW, DNS_TYPE_SRV,
+    };
+    let name: Vec<u16> = format!("_minecraft._tcp.{host}")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut list: *mut DNS_RECORDW = std::ptr::null_mut();
+    // SAFETY: `name` is null-terminated; the records are only read before DnsFree, and the SRV
+    // part of the union only when the record says it is one.
+    unsafe {
+        let status = DnsQuery_W(
+            name.as_ptr(),
+            DNS_TYPE_SRV,
+            DNS_QUERY_STANDARD,
+            std::ptr::null_mut(),
+            &mut list as *mut *mut DNS_RECORDW as *mut _,
+            std::ptr::null_mut(),
+        );
+        if status != 0 {
+            return None;
+        }
+        let mut found = None;
+        let mut rec = list;
+        while !rec.is_null() && found.is_none() {
+            if (*rec).wType == DNS_TYPE_SRV {
+                let srv = (*rec).Data.SRV;
+                if !srv.pNameTarget.is_null() {
+                    let len = (0..256).take_while(|&i| *srv.pNameTarget.add(i) != 0).count();
+                    let target =
+                        String::from_utf16_lossy(std::slice::from_raw_parts(srv.pNameTarget, len));
+                    let target = target.trim_end_matches('.').to_string();
+                    if !target.is_empty() {
+                        found = Some((target, srv.wPort));
+                    }
+                }
+            }
+            rec = (*rec).pNext;
+        }
+        DnsFree(list as *const _, DnsFreeRecordList);
+        found
+    }
+}
+
+#[cfg(not(windows))]
+fn resolve_srv(_host: &str) -> Option<(String, u16)> {
+    None
+}
+
+/// Time of one round trip, with the protocol's own ping packet.
+fn measure_latency(sock: &mut TcpStream) -> Option<i64> {
+    let start = Instant::now();
+    sock.write_all(&[0x09, 0x01, 0, 0, 0, 0, 0, 0, 0, 1]).ok()?;
+    let mut pong = [0u8; 10];
+    sock.read_exact(&mut pong).ok()?;
+    (pong[1] == 0x01).then(|| start.elapsed().as_millis() as i64)
+}
+
 pub fn ping_server(address: &str, timeout_secs: f64) -> Value {
     let (host, port) = parse_server_address(address);
     let offline = |h: &str, p: u16| {
@@ -110,24 +171,34 @@ pub fn ping_server(address: &str, timeout_secs: f64) -> Value {
     }
 
     let timeout = Duration::from_secs_f64(timeout_secs.max(0.5));
-    let Ok(mut addrs) = (host.as_str(), port).to_socket_addrs() else {
-        return offline(&host, port);
+    // Like Minecraft: an SRV record only counts for a domain on the default port.
+    let (real_host, real_port) = if port == 25565 && host.parse::<std::net::IpAddr>().is_err() {
+        resolve_srv(&host).unwrap_or_else(|| (host.clone(), port))
+    } else {
+        (host.clone(), port)
     };
-    let Some(sock_addr) = addrs.next() else {
+    let Ok(addrs) = (real_host.as_str(), real_port).to_socket_addrs() else {
         return offline(&host, port);
     };
 
-    let t0 = Instant::now();
-    let Ok(mut sock) = TcpStream::connect_timeout(&sock_addr, timeout) else {
+    // IPv4 first: a domain may also have an IPv6 address this connection cannot reach.
+    let mut addrs: Vec<_> = addrs.collect();
+    addrs.sort_by_key(|a| a.is_ipv6());
+    let Some((mut sock, connect_ms)) = addrs.iter().take(2).find_map(|addr| {
+        let start = Instant::now();
+        let sock = TcpStream::connect_timeout(addr, timeout).ok()?;
+        Some((sock, start.elapsed().as_millis() as i64))
+    }) else {
         return offline(&host, port);
     };
+    let _ = sock.set_nodelay(true);
     let _ = sock.set_read_timeout(Some(timeout));
     let _ = sock.set_write_timeout(Some(timeout));
 
     let mut handshake = vec![0x00u8];
     handshake.extend_from_slice(&pack_varint(767));
-    handshake.extend_from_slice(&pack_string(&host));
-    handshake.extend_from_slice(&port.to_be_bytes());
+    handshake.extend_from_slice(&pack_string(&real_host));
+    handshake.extend_from_slice(&real_port.to_be_bytes());
     handshake.extend_from_slice(&pack_varint(1));
 
     let mut pkt = pack_varint(handshake.len() as u32);
@@ -155,7 +226,7 @@ pub fn ping_server(address: &str, timeout_secs: f64) -> Value {
     if sock.read_exact(&mut payload).is_err() {
         return offline(&host, port);
     }
-    let latency_ms = (t0.elapsed().as_millis() as i64).max(1);
+    let latency_ms = measure_latency(&mut sock).unwrap_or(connect_ms).max(1);
     let Ok(data) = serde_json::from_slice::<Value>(&payload) else {
         return offline(&host, port);
     };
@@ -178,7 +249,11 @@ pub fn ping_server(address: &str, timeout_secs: f64) -> Value {
         "latency_ms": latency_ms,
         "version": data.pointer("/version/name").and_then(|v| v.as_str()).unwrap_or(""),
         "motd": motd,
-        "favicon": data.get("favicon").and_then(|v| v.as_str()).unwrap_or(""),
+        "favicon": data
+            .get("favicon")
+            .and_then(|v| v.as_str())
+            .filter(|f| f.starts_with("data:image/"))
+            .unwrap_or(""),
     })
 }
 
@@ -201,6 +276,7 @@ pub fn ping_servers_batch(servers: &[SavedServer]) -> Vec<Value> {
                             srv.name.clone()
                         };
                         obj.insert("name".into(), Value::from(name));
+                        obj.insert("favorite".into(), Value::from(srv.favorite));
                     }
                     res
                 }),
